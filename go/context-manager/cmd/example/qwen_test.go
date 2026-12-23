@@ -1,12 +1,17 @@
-package contextmanager
+package main
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/cloudwego/eino/schema"
+
+	cm "github.com/wallevex/playground/go/context-manager"
+	"github.com/wallevex/playground/go/context-manager/counters/approx"
+	"github.com/wallevex/playground/go/context-manager/summarizers/llm"
 )
 
 func TestQwenInputBudgetAndResponseValidation(t *testing.T) {
@@ -37,16 +42,26 @@ func TestQwenInputBudgetAndResponseValidation(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{"id": "test", "choices": []any{map[string]any{"finish_reason": finish, "message": map[string]any{"role": "assistant", "content": "summary facts"}}}})
 			}))
 			defer server.Close()
-			counter := ApproxTokenCounter{}
-			q, err := NewQwenSummarizer(context.Background(), QwenConfig{APIKey: "fake-key", Model: "qwen-summary", BaseURL: server.URL + "/v1"}, counter)
+			t.Setenv("DASHSCOPE_API_KEY", "fake-key")
+			t.Setenv("DASHSCOPE_BASE_URL", server.URL+"/v1")
+			chatModel, err := newQwenModel(t.Context(), "qwen-summary")
 			if err != nil {
 				t.Fatal(err)
 			}
-			req := SummarizeRequest{Previous: "previous facts", Records: fixture().rs[:2], MaxInputTokens: 2000, MaxOutputTokens: 40, RenderedTokenBudget: 100}
+			cfg := llm.Config{Model: "qwen-summary", MaxInputTokens: 2000}
 			if mode == "too much input" {
-				req.MaxInputTokens = 1
+				cfg.MaxInputTokens = 1
 			}
-			_, err = q.Summarize(context.Background(), req)
+			q, err := llm.New(chatModel, approx.Counter{}, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := cm.SummarizeRequest{
+				Previous:        "previous facts",
+				Messages:        []*schema.Message{schema.UserMessage("hi"), schema.AssistantMessage("hello", nil)},
+				MaxOutputTokens: 40,
+			}
+			_, err = q.Summarize(t.Context(), req)
 			if mode == "ok" && err != nil || mode != "ok" && err == nil {
 				t.Fatal(err)
 			}

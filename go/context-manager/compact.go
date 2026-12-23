@@ -2,120 +2,118 @@ package contextmanager
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strings"
+	"unicode/utf8"
+
 	"github.com/cloudwego/eino/schema"
 )
 
-// Compact operates only on a clone of the current runtime view; it never reads
-// stores or commits a durable summary cursor. Active tool results may be shortened.
-func (m *ContextManager) Compact(ctx context.Context, req CompactRequest) (*PrepareResult, error) {
-	input, err := cloneJSON(req.Input)
-	if err != nil {
-		return nil, err
-	}
-	if req.ActiveTurnStart < 0 || req.ActiveTurnStart >= len(input.Messages) || input.Messages[req.ActiveTurnStart] == nil || input.Messages[req.ActiveTurnStart].Role != schema.User {
+// Compact 在每次模型调用前检查完整输入。只改写运行时消息，不访问 Store，不推进会话摘要。
+func (m *ContextManager) Compact(ctx context.Context, req CompactRequest) (*CompactResult, error) {
+	input, active := req.Input, req.ActiveTurnStart
+	msgs := input.Messages
+	if active < 0 || active >= len(msgs) || msgs[active] == nil || msgs[active].Role != schema.User {
 		return nil, fmt.Errorf("ActiveTurnStart must point to the active user message")
 	}
-	if err := validateMessages(input.Messages); err != nil {
+	if err := validateMessages(msgs); err != nil {
 		return nil, err
 	}
 	usage, err := m.count(ctx, input)
 	if err != nil {
 		return nil, err
 	}
+	result := &CompactResult{Messages: msgs, Usage: usage}
 	if !m.triggered(usage) {
-		return result(input, usage, nil, nil, 0)
+		return result, nil
 	}
-	reduced := 0
-	for _, msg := range input.Messages {
-		if msg.Role == schema.Tool && m.cfg.ToolResultMaxRunes > 0 {
-			r := []rune(msg.Content)
-			if len(r) > m.cfg.ToolResultMaxRunes+len([]rune("\n[工具结果已截短]")) {
-				msg.Content = string(r[:m.cfg.ToolResultMaxRunes]) + "\n[工具结果已截短]"
-				reduced++
+
+	// 尾部连续 Tool 消息是刚返回的整组结果，优先留给模型阅读。
+	fresh := len(msgs)
+	for fresh > active && msgs[fresh-1].Role == schema.Tool {
+		fresh--
+	}
+	input.Messages = append([]*schema.Message(nil), msgs...)
+	result.ToolResultsReduced = shortenTools(input.Messages[:fresh], m.cfg.ToolResultMaxRunes)
+	if result.ToolResultsReduced > 0 {
+		usage, err = m.count(ctx, input)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if m.triggered(usage) && m.summarizer != nil {
+		candidate, cut, err := m.compactHistory(ctx, input, active)
+		if err != nil {
+			return nil, err
+		}
+		if cut > 0 {
+			after, err := m.count(ctx, candidate)
+			if err != nil {
+				return nil, err
+			}
+			if after.TotalTokens < usage.TotalTokens {
+				input, usage = candidate, after
+				result.RemovedMessages = cut
 			}
 		}
 	}
-	usage, err = m.count(ctx, input)
+	if !m.fits(usage) && fresh < len(msgs) {
+		// 若仍超硬上限，最后才缩减尚未阅读的新工具结果。
+		freshCount := len(msgs) - fresh
+		result.ToolResultsReduced += shortenTools(input.Messages[len(input.Messages)-freshCount:], m.cfg.ToolResultMaxRunes)
+		usage, err = m.count(ctx, input)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !m.fits(usage) {
+		return nil, ErrBudgetExceeded
+	}
+	result.Messages, result.Usage = input.Messages, usage
+	return result, nil
+}
+
+// compactHistory 临时合并旧摘要和历史前缀，保留提示词与活跃轮次。
+func (m *ContextManager) compactHistory(ctx context.Context, input ModelContext, active int) (ModelContext, int, error) {
+	msgs := input.Messages
+	start := 0
+	for start < active && (msgs[start].Role == schema.System || string(msgs[start].Role) == "developer") {
+		start++
+	}
+	var previous string
+	if start < active && isSummary(msgs[start]) {
+		previous = strings.TrimPrefix(msgs[start].Content, summaryLabel)
+		input.Messages = replaceRange(msgs, start, start+1, nil)
+		active--
+	}
+	cut, err := m.historyCut(ctx, input, start, active, m.cfg.SummaryMaxTokens)
+	if err != nil || cut == 0 {
+		return input, 0, err
+	}
+	text, err := m.summarize(ctx, previous, input.Messages[start:start+cut], input.Model)
 	if err != nil {
-		return nil, err
+		return input, 0, err
 	}
-	var fallback *PrepareResult
-	if m.fits(usage) {
-		fallback, err = result(input, usage, nil, nil, 0)
-		if err != nil {
-			return nil, err
-		}
-		if m.target(usage) {
-			fallback.ToolResultsReduced = reduced
-			fallback.Compressed = reduced > 0
-			return fallback, nil
-		}
-	}
-	// Fixed prompt prefix is never summarized. The runtime must not inject leading
-	// non-prompt messages outside the historical/active ranges.
-	prefix := 0
-	for prefix < req.ActiveTurnStart {
-		v := input.Messages[prefix]
-		if v.Role != schema.System && string(v.Role) != "developer" {
-			break
-		}
-		prefix++
-	}
-	history := input.Messages[prefix:req.ActiveTurnStart]
-	starts := []int{}
-	for i, msg := range history {
-		if msg.Role == schema.User {
-			starts = append(starts, i)
-		}
-	}
-	for keep := min(m.cfg.RecentTurns, len(starts)); keep >= 0; keep-- {
-		cut := len(history)
-		if keep > 0 {
-			cut = starts[len(starts)-keep]
-		}
-		if cut == 0 {
+	input.Messages = replaceRange(input.Messages, start, start+cut, SummaryMessage(text))
+	return input, cut, nil
+}
+
+// shortenTools 仅复制被改写的消息，保留调用 ID。结构化结果交给工具自身筛选字段。
+func shortenTools(messages []*schema.Message, limit int) int {
+	const marker = "\n[工具结果已截短]"
+	n := 0
+	for i, msg := range messages {
+		if msg.Role != schema.Tool || utf8.RuneCountInString(msg.Content)-utf8.RuneCountInString(marker) <= limit {
 			continue
 		}
-		if m.summarizer == nil {
-			break
-		}
-		rs := make([]Record, cut)
-		for i := range rs {
-			rs[i] = Record{ID: fmt.Sprintf("runtime-%d", i), Message: history[i]}
-		}
-		summary, err := m.generate(ctx, nil, rs, input.Model)
-		if err != nil {
-			return nil, err
-		}
-		candidate := input
-		candidate.Messages = append([]*schema.Message{}, input.Messages[:prefix]...)
-		candidate.Messages = append(candidate.Messages, summaryMessage(summary))
-		candidate.Messages = append(candidate.Messages, history[cut:]...)
-		candidate.Messages = append(candidate.Messages, input.Messages[req.ActiveTurnStart:]...)
-		u, err := m.count(ctx, candidate)
-		if err != nil {
-			return nil, err
-		}
-		if !m.fits(u) {
+		if strings.HasSuffix(msg.Content, marker) || json.Valid([]byte(msg.Content)) {
 			continue
 		}
-		r, err := result(candidate, u, nil, nil, cut)
-		if err != nil {
-			return nil, err
-		}
-		if fallback == nil {
-			fallback = r
-		}
-		if m.target(u) {
-			fallback = r
-			break
-		}
+		reduced := *msg
+		reduced.Content = string([]rune(msg.Content)[:limit]) + marker
+		messages[i] = &reduced
+		n++
 	}
-	if fallback == nil {
-		return nil, fmt.Errorf("%w: active turn and fixed instructions cannot fit", ErrBudgetExceeded)
-	}
-	fallback.ToolResultsReduced = reduced
-	fallback.Compressed = fallback.RemovedMessages > 0 || reduced > 0
-	return fallback, nil
+	return n
 }

@@ -1,4 +1,4 @@
-package contextmanager
+package mysql
 
 import (
 	"context"
@@ -7,25 +7,33 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/cloudwego/eino/schema"
-	"github.com/go-sql-driver/mysql"
 	"strings"
 	"time"
+
+	"github.com/cloudwego/eino/schema"
+	mysqldriver "github.com/go-sql-driver/mysql"
+	cm "github.com/wallevex/playground/go/context-manager"
 )
 
 //go:embed schema.sql
 var SchemaSQL string
 
-type MySQLStore struct{ db *sql.DB }
+var _ cm.Store = (*Store)(nil)
 
-func NewMySQLStore(db *sql.DB) (*MySQLStore, error) {
+// Store 分表保存已完成的原始轮次和累计摘要。
+type Store struct{ db *sql.DB }
+
+// New 复用调用方提供的数据库连接池。
+func New(db *sql.DB) (*Store, error) {
 	if db == nil {
 		return nil, fmt.Errorf("database is required")
 	}
-	return &MySQLStore{db: db}, nil
+	return &Store{db: db}, nil
 }
-func OpenMySQLStore(ctx context.Context, dsn string) (*MySQLStore, error) {
-	cfg, err := mysql.ParseDSN(dsn)
+
+// Open 根据 DSN 打开并验证 MySQL 连接。
+func Open(ctx context.Context, dsn string) (*Store, error) {
+	cfg, err := mysqldriver.ParseDSN(dsn)
 	if err != nil || cfg == nil || cfg.DBName == "" {
 		return nil, fmt.Errorf("invalid MYSQL_DSN: specify a database")
 	}
@@ -38,7 +46,7 @@ func OpenMySQLStore(ctx context.Context, dsn string) (*MySQLStore, error) {
 	if cfg.WriteTimeout == 0 {
 		cfg.WriteTimeout = 30 * time.Second
 	}
-	connector, err := mysql.NewConnector(cfg)
+	connector, err := mysqldriver.NewConnector(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("invalid MySQL connection configuration")
 	}
@@ -50,12 +58,14 @@ func OpenMySQLStore(ctx context.Context, dsn string) (*MySQLStore, error) {
 		db.Close()
 		return nil, fmt.Errorf("connect MySQL: %w", err)
 	}
-	return NewMySQLStore(db)
+	return New(db)
 }
-func (s *MySQLStore) Close() error { return s.db.Close() }
 
-// Migrate creates missing tables only. It never drops or rewrites existing data.
-func (s *MySQLStore) Migrate(ctx context.Context) error {
+// Close 关闭底层连接池。共享连接池由其所有者统一关闭。
+func (s *Store) Close() error { return s.db.Close() }
+
+// Migrate 在已存在的数据库中创建缺失的表。
+func (s *Store) Migrate(ctx context.Context) error {
 	for _, stmt := range strings.Split(strings.TrimPrefix(SchemaSQL, "\ufeff"), ";") {
 		if strings.TrimSpace(stmt) == "" {
 			continue
@@ -66,17 +76,29 @@ func (s *MySQLStore) Migrate(ctx context.Context) error {
 	}
 	return nil
 }
+
 func dbError(err error) error {
-	var e *mysql.MySQLError
+	var e *mysqldriver.MySQLError
 	if errors.As(err, &e) && e.Number == 1062 {
-		return fmt.Errorf("%w: duplicate turn or message ID", ErrConflict)
+		return fmt.Errorf("%w: duplicate turn or message ID", cm.ErrConflict)
 	}
 	return err
 }
+
+func cloneJSON[T any](v T) (T, error) {
+	var out T
+	data, err := json.Marshal(v)
+	if err != nil {
+		return out, err
+	}
+	err = json.Unmarshal(data, &out)
+	return out, err
+}
+
 func validKey(v string) bool { return strings.TrimSpace(v) != "" && len([]byte(v)) <= 191 }
 
-// AppendTurn commits a completed turn atomically and assigns session-local Seq.
-func (s *MySQLStore) AppendTurn(ctx context.Context, sessionID, turnID string, rs []Record) error {
+// AppendTurn 在短事务内追加一个已完成的原始轮次，分配连续 Seq，重复 ID 返回 cm.ErrConflict。
+func (s *Store) AppendTurn(ctx context.Context, sessionID, turnID string, rs []cm.Record) error {
 	if !validKey(sessionID) || !validKey(turnID) || len(rs) == 0 {
 		return fmt.Errorf("invalid session/turn ID or empty turn")
 	}
@@ -86,16 +108,12 @@ func (s *MySQLStore) AppendTurn(ctx context.Context, sessionID, turnID string, r
 	}
 	for i := range records {
 		if !validKey(records[i].ID) || records[i].Seq != 0 || (records[i].TurnID != "" && records[i].TurnID != turnID) {
-			return ErrInvalidHistory
+			return cm.ErrInvalidHistory
 		}
 		records[i].TurnID = turnID
 	}
-	sizes, err := turnSizes(records)
-	if err != nil {
+	if err := cm.ValidateTurn(records); err != nil {
 		return err
-	}
-	if len(sizes) != 1 {
-		return fmt.Errorf("AppendTurn requires exactly one completed turn")
 	}
 	payloads := make([][]byte, len(records))
 	for i, r := range records {
@@ -133,7 +151,47 @@ func (s *MySQLStore) AppendTurn(ctx context.Context, sessionID, turnID string, r
 	}
 	return tx.Commit()
 }
-func (s *MySQLStore) LastSequence(ctx context.Context, id string) (int64, error) {
+
+// LoadHistory 固定本次读取的上界，仅返回未被摘要覆盖的已完成消息。
+func (s *Store) LoadHistory(ctx context.Context, sessionID string) (*cm.Summary, []cm.Record, error) {
+	previous, err := s.LoadSummary(ctx, sessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var after int64
+	if previous != nil {
+		after = previous.CoveredThroughSeq
+		if after <= 0 || previous.CoveredThroughID == "" {
+			return nil, nil, cm.ErrInvalidCursor
+		}
+	}
+	end, err := s.LastSequence(ctx, sessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if end < after {
+		return nil, nil, cm.ErrInvalidCursor
+	}
+	if end == after {
+		return previous, nil, nil
+	}
+	records, err := s.LoadMessages(ctx, sessionID, cm.HistoryQuery{AfterSeq: after, ThroughSeq: end})
+	if err != nil {
+		return nil, nil, err
+	}
+	if int64(len(records)) != end-after {
+		return nil, nil, cm.ErrInvalidHistory
+	}
+	for i, r := range records {
+		if r.Seq != after+int64(i)+1 {
+			return nil, nil, cm.ErrInvalidHistory
+		}
+	}
+	return previous, records, nil
+}
+
+// LastSequence 返回会话最后提交的消息序号，空会话返回 0。
+func (s *Store) LastSequence(ctx context.Context, id string) (int64, error) {
 	var n int64
 	err := s.db.QueryRowContext(ctx, "SELECT last_seq FROM cm_sessions WHERE session_id=?", id).Scan(&n)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -141,7 +199,9 @@ func (s *MySQLStore) LastSequence(ctx context.Context, id string) (int64, error)
 	}
 	return n, err
 }
-func (s *MySQLStore) LoadMessages(ctx context.Context, id string, q HistoryQuery) ([]Record, error) {
+
+// LoadMessages 查询指定范围的原始消息，可用于回看已摘要的历史。
+func (s *Store) LoadMessages(ctx context.Context, id string, q cm.HistoryQuery) ([]cm.Record, error) {
 	if q.AfterSeq < 0 || q.ThroughSeq < q.AfterSeq || q.Limit < 0 {
 		return nil, fmt.Errorf("invalid history range")
 	}
@@ -156,9 +216,9 @@ func (s *MySQLStore) LoadMessages(ctx context.Context, id string, q HistoryQuery
 		return nil, err
 	}
 	defer rows.Close()
-	var result []Record
+	var result []cm.Record
 	for rows.Next() {
-		var r Record
+		var r cm.Record
 		var payload []byte
 		if err := rows.Scan(&r.Seq, &r.ID, &r.TurnID, &payload); err != nil {
 			return nil, err
@@ -171,8 +231,10 @@ func (s *MySQLStore) LoadMessages(ctx context.Context, id string, q HistoryQuery
 	}
 	return result, rows.Err()
 }
-func (s *MySQLStore) LoadSummary(ctx context.Context, id string) (*Summary, error) {
-	v := &Summary{}
+
+// LoadSummary 返回当前累计摘要，没有时返回 nil。
+func (s *Store) LoadSummary(ctx context.Context, id string) (*cm.Summary, error) {
+	v := &cm.Summary{}
 	err := s.db.QueryRowContext(ctx, "SELECT summary_text,covered_id,covered_seq,revision FROM cm_summaries WHERE session_id=?", id).Scan(&v.Text, &v.CoveredThroughID, &v.CoveredThroughSeq, &v.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -180,12 +242,12 @@ func (s *MySQLStore) LoadSummary(ctx context.Context, id string) (*Summary, erro
 	return v, err
 }
 
-// SaveSummary serializes on the session row, checks revision AND coverage, and
-// commits only at an existing completed-turn boundary. No model call holds a DB lock.
-func (s *MySQLStore) SaveSummary(ctx context.Context, id string, next Summary, expected int64) error {
-	if !validKey(id) || strings.TrimSpace(next.Text) == "" || expected < 0 || next.Revision != expected+1 {
+// SaveSummary 在事务中校验版本与轮次末尾，只允许向前推进摘要覆盖范围。
+func (s *Store) SaveSummary(ctx context.Context, id string, next cm.Summary) error {
+	if !validKey(id) || strings.TrimSpace(next.Text) == "" || next.Revision < 1 {
 		return fmt.Errorf("invalid summary revision or text")
 	}
+	expectedRevision := next.Revision - 1
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -196,20 +258,20 @@ func (s *MySQLStore) SaveSummary(ctx context.Context, id string, next Summary, e
 		return err
 	}
 	if next.CoveredThroughSeq <= 0 || next.CoveredThroughSeq > last {
-		return ErrInvalidCursor
+		return cm.ErrInvalidCursor
 	}
 	var revision, covered int64
 	err = tx.QueryRowContext(ctx, "SELECT revision,covered_seq FROM cm_summaries WHERE session_id=? FOR UPDATE", id).Scan(&revision, &covered)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if revision != expected || next.CoveredThroughSeq <= covered {
-		return ErrConflict
+	if revision != expectedRevision || next.CoveredThroughSeq <= covered {
+		return cm.ErrConflict
 	}
 	var messageID string
 	err = tx.QueryRowContext(ctx, "SELECT m.message_id FROM cm_messages m JOIN cm_turns t ON t.session_id=m.session_id AND t.turn_id=m.turn_id AND t.last_seq=m.seq WHERE m.session_id=? AND m.seq=?", id, next.CoveredThroughSeq).Scan(&messageID)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && messageID != next.CoveredThroughID {
-		return ErrInvalidCursor
+		return cm.ErrInvalidCursor
 	}
 	if err != nil {
 		return err

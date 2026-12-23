@@ -2,7 +2,10 @@ module github.com/wallevex/playground/go/context-manager
 
 go 1.25.0
 
-require github.com/cloudwego/eino v0.10.0-alpha.35
+require (
+	github.com/cloudwego/eino v0.10.0-alpha.35
+	github.com/hostfog/tokenizer v0.1.0
+)
 
 require (
 	filippo.io/edwards25519 v1.1.0 // indirect
@@ -10,6 +13,7 @@ require (
 	github.com/evanphx/json-patch v0.5.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/meguminnnnnnnnn/go-openai v0.1.2 // indirect
+	golang.org/x/text v0.21.0 // indirect
 )
 
 require (

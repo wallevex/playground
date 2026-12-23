@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// fixtureStore is test-only. Production wiring uses MySQLStore exclusively.
+// fixtureStore is test-only. Production wiring uses stores/mysql.
 type fixtureStore struct {
 	rs       []Record
 	s        *Summary
@@ -19,34 +19,29 @@ type fixtureStore struct {
 	conflict bool
 }
 
-func (s *fixtureStore) LastSequence(context.Context, string) (int64, error) {
-	return int64(len(s.rs)), nil
-}
-func (s *fixtureStore) LoadMessages(_ context.Context, _ string, q HistoryQuery) ([]Record, error) {
-	var rs []Record
-	for _, r := range s.rs {
-		if r.Seq > q.AfterSeq && r.Seq <= q.ThroughSeq {
-			rs = append(rs, r)
-			if q.Limit > 0 && len(rs) >= q.Limit {
-				break
-			}
-		}
-	}
-	return cloneJSON(rs)
-}
-func (s *fixtureStore) LoadSummary(context.Context, string) (*Summary, error) {
+func (s *fixtureStore) LoadHistory(_ context.Context, _ string) (*Summary, []Record, error) {
 	if s.s == nil {
-		return nil, nil
+		return nil, s.rs, nil
 	}
-	v := *s.s
-	return &v, nil
+	previous := *s.s
+	return &previous, s.rs[previous.CoveredThroughSeq:], nil
 }
-func (s *fixtureStore) SaveSummary(_ context.Context, _ string, n Summary, expected int64) error {
+
+func (s *fixtureStore) AppendTurn(_ context.Context, _ string, turnID string, records []Record) error {
+	for _, r := range records {
+		r.TurnID = turnID
+		r.Seq = int64(len(s.rs)) + 1
+		s.rs = append(s.rs, r)
+	}
+	return nil
+}
+
+func (s *fixtureStore) SaveSummary(_ context.Context, _ string, n Summary) error {
 	rev := int64(0)
 	if s.s != nil {
 		rev = s.s.Revision
 	}
-	if s.conflict || rev != expected {
+	if s.conflict || n.Revision < 1 || rev != n.Revision-1 {
 		return ErrConflict
 	}
 	s.s = &n
@@ -66,13 +61,13 @@ type fakeSummary struct {
 	calls    int
 	fail     bool
 	previous string
-	last     []Record
+	last     []*schema.Message
 }
 
 func (f *fakeSummary) Summarize(_ context.Context, r SummarizeRequest) (string, error) {
 	f.calls++
 	f.previous = r.Previous
-	f.last = r.Records
+	f.last = r.Messages
 	if f.fail {
 		return "", errors.New("model failure")
 	}
@@ -86,15 +81,43 @@ func fixture() *fixtureStore {
 	return s
 }
 func cfg() Config {
-	return Config{Budget: BudgetConfig{ContextWindow: 14, MaxOutputTokens: 2, ReservedTokens: 2, CompressionThreshold: .9, TargetRatio: .8}, AutoSummary: true, RecentTurns: 3, SummaryMaxTokens: 2}
+	return Config{Budget: BudgetConfig{ContextWindow: 14, MaxOutputTokens: 2, ReservedTokens: 2, CompressionThreshold: .9, TargetRatio: .8}, AutoSummary: true, SummaryMaxTokens: 2}
 }
 func request() PrepareRequest {
 	return PrepareRequest{SessionID: "s", Model: "qwen-test", Prompts: []*schema.Message{schema.SystemMessage("system")}, Current: schema.UserMessage("now")}
 }
+
+func TestPrepareReadsTurnAppendedThroughStore(t *testing.T) {
+	ctx := context.Background()
+	var store Store = &fixtureStore{}
+	m, err := New(cfg(), store, &fakeSummary{}, unitCounter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := request()
+	if _, err := m.Prepare(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AppendTurn(ctx, req.SessionID, "t1", []Record{
+		{ID: "u1", Message: req.Current},
+		{ID: "a1", Message: schema.AssistantMessage("answer", nil)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	req.Current = schema.UserMessage("next")
+	next, err := m.Prepare(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(next.HistoryIDs, []string{"u1", "a1"}) {
+		t.Fatalf("unexpected history after one explicit append: %v", next.HistoryIDs)
+	}
+}
+
 func TestPrepareBudgetSnapshotAndCAS(t *testing.T) {
 	s := fixture()
 	f := &fakeSummary{}
-	m, err := New(cfg(), s, s, f, unitCounter)
+	m, err := New(cfg(), s, f, unitCounter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +129,7 @@ func TestPrepareBudgetSnapshotAndCAS(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	before := f.calls
-	m, _ = New(cfg(), s, s, f, unitCounter)
+	m, _ = New(cfg(), s, f, unitCounter)
 	again, err := m.Prepare(context.Background(), request())
 	if err != nil || f.calls != before || !reflect.DeepEqual(r.HistoryIDs, again.HistoryIDs) {
 		t.Fatal("summary replayed twice", err)
@@ -116,15 +139,101 @@ func TestPrepareBudgetSnapshotAndCAS(t *testing.T) {
 	}
 	s2 := fixture()
 	s2.conflict = true
-	m, _ = New(cfg(), s2, s2, &fakeSummary{}, unitCounter)
+	m, _ = New(cfg(), s2, &fakeSummary{}, unitCounter)
 	if _, err := m.Prepare(context.Background(), request()); !errors.Is(err, ErrConflict) {
+		t.Fatal(err)
+	}
+}
+
+func TestPrepareOnlyCompressesAboveTokenThreshold(t *testing.T) {
+	s, f := fixture(), &fakeSummary{}
+	c := cfg()
+	// 12 条历史消息、系统提示和当前问题共 14 tokens，恰好等于触发线。
+	c.Budget = BudgetConfig{ContextWindow: 20, CompressionThreshold: .7, TargetRatio: .6}
+	m, err := New(c, s, f, unitCounter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := request()
+	atThreshold, err := m.Prepare(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if atThreshold.Compressed || len(atThreshold.HistoryIDs) != len(s.rs) || f.calls != 0 || s.saves != 0 {
+		t.Fatalf("unexpected compression at threshold: %+v", atThreshold)
+	}
+
+	// 保持历史不变，增加 1 token。目标 12，扣除 3 个固定输入和 2 个摘要预留，
+	// 剩余 7 tokens 只能容纳最近三轮，不能拆开第四轮。
+	req.Prompts = append(req.Prompts, schema.SystemMessage("extra"))
+	above, err := m.Prepare(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !above.Compressed || f.calls != 1 || s.saves != 1 || len(above.HistoryIDs) != 6 || above.HistoryIDs[0] != "u4" {
+		t.Fatalf("unexpected history above threshold: %+v", above)
+	}
+}
+
+func TestBudgetKeepsMoreThanThreeTurnsAndSummarizesOnce(t *testing.T) {
+	s, f := fixture(), &fakeSummary{}
+	c := cfg()
+	c.Budget = BudgetConfig{ContextWindow: 15, CompressionThreshold: .9, TargetRatio: .8}
+	m, err := New(c, s, f, unitCounter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := m.Prepare(context.Background(), request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 目标 12，提示和当前问题占 2，摘要预留 2，剩余 8 条消息恰好四轮。
+	if f.calls != 1 || len(f.last) != 4 || len(r.HistoryIDs) != 8 || r.HistoryIDs[0] != "u3" || r.Summary.CoveredThroughID != "a2" {
+		t.Fatalf("calls=%d, result=%+v", f.calls, r)
+	}
+}
+
+func TestMiddlewareMergesSummaryAndReportsOnlyChanges(t *testing.T) {
+	s, f := fixture(), &fakeSummary{}
+	c := cfg()
+	m, err := New(c, s, f, unitCounter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mw, err := NewMiddleware(m, "qwen-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := []*schema.Message{schema.SystemMessage("sys"), SummaryMessage("earlier")}
+	for _, r := range s.rs {
+		msgs = append(msgs, r.Message)
+	}
+	state := &adk.ChatModelAgentState{Messages: append(msgs, schema.UserMessage("now"))}
+	changes := 0
+	mw.OnCompact = func(_ context.Context, r CompactResult) error {
+		changes++
+		if r.RemovedMessages != 8 || !isSummary(r.Messages[1]) {
+			t.Fatalf("unexpected change: %+v", r)
+		}
+		return nil
+	}
+	ctx, next, err := mw.BeforeModelRewriteState(context.Background(), state, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = mw.BeforeModelRewriteState(ctx, next, nil)
+	if err != nil || f.calls != 1 || f.previous != "earlier" || len(f.last) != 8 || changes != 1 || s.saves != 0 {
+		t.Fatalf("err=%v changes=%d summary=%+v", err, changes, f)
+	}
+	mw.OnCompact = func(context.Context, CompactResult) error { return ErrConflict }
+	if _, _, err = mw.BeforeModelRewriteState(ctx, state, nil); !errors.Is(err, ErrConflict) {
 		t.Fatal(err)
 	}
 }
 func TestPrepareCountsToolDefinitionsAndRejectsImpossibleBudget(t *testing.T) {
 	s := &fixtureStore{}
 	c := cfg()
-	m, _ := New(c, s, s, &fakeSummary{}, unitCounter)
+	m, _ := New(c, s, &fakeSummary{}, unitCounter)
 	req := request()
 	req.Tools = make([]*schema.ToolInfo, 5)
 	if _, err := m.Prepare(context.Background(), req); !errors.Is(err, ErrBudgetExceeded) {
@@ -140,7 +249,7 @@ func TestModelFailurePreservesSummary(t *testing.T) {
 	s := fixture()
 	s.s = &Summary{Text: "old", CoveredThroughID: "a1", CoveredThroughSeq: 2, Revision: 1}
 	f := &fakeSummary{fail: true}
-	m, _ := New(cfg(), s, s, f, unitCounter)
+	m, _ := New(cfg(), s, f, unitCounter)
 	if _, err := m.Prepare(context.Background(), request()); err == nil {
 		t.Fatal("failure hidden")
 	}
@@ -185,7 +294,7 @@ func TestCompactActiveTurnAndNoStorageMutation(t *testing.T) {
 		return TokenUsage{TotalTokens: n}, nil
 	})
 	f := &fakeSummary{}
-	m, _ := New(c, s, s, f, counter)
+	m, _ := New(c, s, f, counter)
 	msgs := append([]*schema.Message{schema.SystemMessage("system")}, toolMessages()...)
 	r, err := m.Compact(context.Background(), CompactRequest{Input: ModelContext{Messages: msgs}, ActiveTurnStart: 1})
 	if err != nil {
@@ -194,7 +303,7 @@ func TestCompactActiveTurnAndNoStorageMutation(t *testing.T) {
 	if r.ToolResultsReduced != 1 || s.saves != 0 || f.calls != 0 || len(msgs[3].Content) != 800 {
 		t.Fatalf("%+v", r)
 	}
-	if r.Context.Messages[3].ToolCallID != "c" || r.Context.Messages[1].Content != "question" {
+	if r.Messages[3].ToolCallID != "c" || r.Messages[1].Content != "question" {
 		t.Fatal("active structure changed")
 	}
 }
@@ -202,7 +311,7 @@ func TestMiddlewareInvokesCompaction(t *testing.T) {
 	c := cfg()
 	c.Budget.ContextWindow = 1000
 	s := fixture()
-	m, _ := New(c, s, s, &fakeSummary{}, unitCounter)
+	m, _ := New(c, s, &fakeSummary{}, unitCounter)
 	h, err := NewMiddleware(m, "qwen-test")
 	if err != nil {
 		t.Fatal(err)
@@ -213,24 +322,14 @@ func TestMiddlewareInvokesCompaction(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-func TestApproxCounterIncludesTools(t *testing.T) {
-	counter := ApproxTokenCounter{}
-	in := ModelContext{Messages: []*schema.Message{schema.UserMessage("hello")}}
-	a, _ := counter.Count(context.Background(), in)
-	in.Tools = []*schema.ToolInfo{{Name: "lookup", Desc: strings.Repeat("long description", 100)}}
-	b, _ := counter.Count(context.Background(), in)
-	if b.TotalTokens <= a.TotalTokens || !b.Estimated {
-		t.Fatal("tool schema ignored")
-	}
-}
 
 func TestCompactSummarizesHistoricalViewOnly(t *testing.T) {
 	s := fixture()
 	c := cfg()
-	c.Budget.ContextWindow = 10
-	c.RecentTurns = 1
+	// 输入预算 8，目标 6，扣除提示、当前问题和摘要预留后只够保留一轮。
+	c.Budget.ContextWindow = 12
 	f := &fakeSummary{}
-	m, _ := New(c, s, s, f, unitCounter)
+	m, _ := New(c, s, f, unitCounter)
 	msgs := []*schema.Message{schema.SystemMessage("sys")}
 	for _, r := range s.rs[:6] {
 		msgs = append(msgs, r.Message)
@@ -240,7 +339,7 @@ func TestCompactSummarizesHistoricalViewOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Usage.TotalTokens > 6 || !r.Compressed || f.calls == 0 || s.saves != 0 || r.Context.Messages[len(r.Context.Messages)-1].Content != "active" {
+	if r.Usage.TotalTokens > 6 || r.RemovedMessages != 4 || f.calls != 1 || s.saves != 0 || r.Messages[len(r.Messages)-1].Content != "active" {
 		t.Fatalf("%+v", r)
 	}
 	if msgs[1].Content != "question" || len(msgs) != 8 {
@@ -261,7 +360,7 @@ func TestParallelToolResultsAndProtectedInput(t *testing.T) {
 	}
 	c := cfg()
 	c.AutoSummary = false
-	m, _ := New(c, nil, nil, nil, unitCounter)
+	m, _ := New(c, nil, nil, unitCounter)
 	long := ModelContext{Messages: []*schema.Message{schema.UserMessage("active")}, Tools: make([]*schema.ToolInfo, 10)}
 	if _, err := m.Compact(context.Background(), CompactRequest{Input: long, ActiveTurnStart: 0}); !errors.Is(err, ErrBudgetExceeded) {
 		t.Fatal(err)

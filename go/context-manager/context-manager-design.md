@@ -37,12 +37,12 @@ Tool call 和 Tool Result是怎么产生的：
 在进行压缩之前，需要先明确：**哪些内容优先保留，哪些内容允许处理？**
 
 - **必须保护的内容**：系统规则、当前用户问题。
-- **优先保留的内容**：最近 N 个完整历史轮次、最新工具结果、当前任务仍依赖的信息。
+- **优先保留的内容**：预算允许的近期完整历史轮次、最新工具结果、当前任务仍依赖的信息。
 - **优先处理的内容**：较早的历史、冗长且已消费的工具结果、被新结果替代或明确重复的信息。
 
 当然，优先保留的内容的策略可以有多种，例如：
 
-- **Sliding Window**：保留最近 N 轮原始对话。
+- **Sliding Window**：在 Token 预算内保留尽可能多的连续近期完整轮次。
 - **Selective Retention**：根据重要性选择性保留历史消息。
 
 ### 压缩策略
@@ -98,5 +98,43 @@ Context的Prompt、Tool Definitions从系统配置取得，历史对话信息和
 
 ## 代码设计
 
-// TODO
+### 三个接口
 
+| 接口 | 方法 | 用途 |
+| --- | --- | --- |
+| Store | LoadHistory(ctx, sessionID) | 读取累计摘要和摘要之后的完整原始轮次，按 Seq 正序返回 |
+| Store | AppendTurn(ctx, sessionID, turnID, records) | 由业务层提交一个完整轮次，原子写入全部原始消息并分配连续的 Seq |
+| Store | SaveSummary(ctx, sessionID, next) | 存储层按 next.Revision - 1 校验旧版本，并检查完整轮次边界。版本冲突返回 ErrConflict |
+| TokenCounter | Count(ctx, input) | 计算消息、工具调用与工具定义的总输入 Token |
+| Summarizer | Summarize(ctx, req) | 在 MaxOutputTokens 限制内将 Previous 和 Messages 合并成摘要正文，覆盖位置由 ContextManager 计算 |
+
+### 两个常用入口
+
+| 方法 | 输入 | 输出 | 读写范围 |
+| --- | --- | --- | --- |
+| ContextManager.Prepare | PrepareRequest，含 SessionID、提示词、工具和当前问题 | PrepareResult，含 ModelContext、用量、原文 ID 和累计摘要 | 每轮开始时读取历史，需要时更新累计摘要 |
+| ContextManager.Compact | CompactRequest，含 ModelContext 和本轮起始下标 | CompactResult，含消息、用量和改写统计 | 每次模型调用前处理当前消息，不访问 Store |
+
+两个入口都按 Token 预算保留连续的近期原文。预留摘要空间后确定完整轮次边界，再调用摘要器。
+ContextManager 按主模型计数，扣除消息包装开销后下发正文上限，并校验包装后的实际长度。超限时收紧上限重试一次。
+LLM 摘要器在初始化时接收自己的模型名、计数器和输入限制，在调用模型之前检查完整请求的大小。
+自动压缩仅由输入 Token 超过水位触发。轮次用于确定切割边界，保留多少轮由预算决定。手动推进累计摘要可用 UpdateSummary。
+
+### 存储与运行时边界
+
+- Record 保存消息 ID、TurnID、Seq 和原始 schema.Message。业务层与 ContextManager 共享同一个 Store，由业务层在本轮成功结束后直接调用 Store.AppendTurn。
+- Summary 保存摘要正文、覆盖末尾消息的 ID 和 Seq、版本号。原始消息和摘要由同一个 `mysql.Store` 分表保存。
+- Middleware.BeforeModelRewriteState 在 CompactResult.Changed() 为真时调用可选的 OnCompact，再把消息交回 Eino。
+- 运行方可在回调里关联 RunID 记录消息替换。输出重连和执行恢复由服务层和 Eino Checkpoint 负责，当前示例未接入。
+
+### 代码位置
+
+| 职责 | 文件 |
+| --- | --- |
+| 管理器、输入输出、配置与预算 | [contextmanager.go](contextmanager.go)、[context.go](context.go)、[config.go](config.go) |
+| 历史与摘要存储 | [store.go](store.go)、[stores/mysql](stores/mysql/mysql.go) |
+| Token 统计 | [tokencounter.go](tokencounter.go)、[token.go](token.go)、[counters/qwen](counters/qwen)、[counters/approx](counters/approx) |
+| 摘要生成 | [summarizer.go](summarizer.go)、[summary.go](summary.go)、[summarizers/llm](summarizers/llm)、[summarizers/extractive](summarizers/extractive) |
+| 业务层装配和千问模型初始化 | [cmd/example/main.go](cmd/example/main.go)、[cmd/example/qwen.go](cmd/example/qwen.go) |
+| 跨轮次准备、运行时压缩与消息校验 | [prepare.go](prepare.go)、[compact.go](compact.go)、[messages.go](messages.go) |
+| Eino 中间件 | [middleware.go](middleware.go) |

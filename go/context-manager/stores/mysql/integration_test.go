@@ -1,13 +1,15 @@
-package contextmanager
+package mysql
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/cloudwego/eino/schema"
 	"os"
 	"testing"
 	"time"
+
+	"github.com/cloudwego/eino/schema"
+	cm "github.com/wallevex/playground/go/context-manager"
 )
 
 // Run only against a dedicated test schema. It creates cm_* tables and removes
@@ -19,7 +21,7 @@ func TestMySQLIntegration(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	store, err := OpenMySQLStore(ctx, dsn)
+	store, err := Open(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +40,7 @@ func TestMySQLIntegration(t *testing.T) {
 		}
 	})
 	for i := 1; i <= 3; i++ {
-		if err := store.AppendTurn(ctx, id, fmt.Sprint(i), []Record{{ID: fmt.Sprintf("u%d", i), Message: schema.UserMessage("我叫张三")}, {ID: fmt.Sprintf("a%d", i), Message: schema.AssistantMessage("记住了", nil)}}); err != nil {
+		if err := store.AppendTurn(ctx, id, fmt.Sprint(i), []cm.Record{{ID: fmt.Sprintf("u%d", i), Message: schema.UserMessage("我叫张三")}, {ID: fmt.Sprintf("a%d", i), Message: schema.AssistantMessage("记住了", nil)}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -46,15 +48,15 @@ func TestMySQLIntegration(t *testing.T) {
 	if err != nil || seq != 6 {
 		t.Fatal(seq, err)
 	}
-	rs, err := store.LoadMessages(ctx, id, HistoryQuery{AfterSeq: 0, ThroughSeq: seq})
+	rs, err := store.LoadMessages(ctx, id, cm.HistoryQuery{AfterSeq: 0, ThroughSeq: seq})
 	if err != nil || len(rs) != 6 || rs[0].Message.Content != "我叫张三" {
 		t.Fatal(err)
 	}
-	if err := store.SaveSummary(ctx, id, Summary{Text: "张三", CoveredThroughID: "a1", CoveredThroughSeq: 2, Revision: 1}, 0); err != nil {
+	if err := store.SaveSummary(ctx, id, cm.Summary{Text: "张三", CoveredThroughID: "a1", CoveredThroughSeq: 2, Revision: 1}); err != nil {
 		t.Fatal(err)
 	}
 	// Reload through a separate DB pool to verify persistence beyond one instance.
-	second, err := OpenMySQLStore(ctx, dsn)
+	second, err := Open(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,10 +65,10 @@ func TestMySQLIntegration(t *testing.T) {
 	if err != nil || summary.Revision != 1 || summary.Text != "张三" {
 		t.Fatal(err)
 	}
-	if err := second.SaveSummary(ctx, id, Summary{Text: "stale", CoveredThroughID: "a2", CoveredThroughSeq: 4, Revision: 1}, 0); !errors.Is(err, ErrConflict) {
+	if err := second.SaveSummary(ctx, id, cm.Summary{Text: "stale", CoveredThroughID: "a2", CoveredThroughSeq: 4, Revision: 1}); !errors.Is(err, cm.ErrConflict) {
 		t.Fatal(err)
 	}
-	if err := second.SaveSummary(ctx, id, Summary{Text: "invalid", CoveredThroughID: "u2", CoveredThroughSeq: 3, Revision: 2}, 1); !errors.Is(err, ErrInvalidCursor) {
+	if err := second.SaveSummary(ctx, id, cm.Summary{Text: "invalid", CoveredThroughID: "u2", CoveredThroughSeq: 3, Revision: 2}); !errors.Is(err, cm.ErrInvalidCursor) {
 		t.Fatal(err)
 	}
 }
