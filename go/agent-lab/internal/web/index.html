@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agent Lab · 家庭教育助手</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <div id="scrim"></div>
+    <aside id="sidebar" aria-label="会话">
+      <header class="brand">
+        <svg viewBox="0 0 36 38" width="32" height="35" aria-hidden="true">
+          <path fill="#a2aaff" d="M2 24 18 15l16 9v5L18 38 2 29z" />
+          <path fill="#747eec" d="m2 16 16-9 16 9v5L18 30 2 21z" />
+          <path fill="#505ade" d="M2 9 18 0l16 9v4L18 22 2 13z" />
+          <path fill="#fff" d="m10 9 8-4.5L26 9l-8 4.5z" /></svg
+        >Agent Lab
+        <button class="square close" aria-label="关闭会话栏" data-icon="close"></button>
+      </header>
+      <button id="new" class="primary" data-icon="plus">新对话</button>
+      <label class="search" data-icon="search"
+        ><input id="filter" type="search" placeholder="搜索标题或会话 ID" aria-label="搜索会话"
+      /></label>
+      <div class="row heading">
+        <span>历史会话 <small id="count"></small></span
+        ><button
+          id="refresh"
+          class="square"
+          data-icon="refresh"
+          aria-label="刷新历史"
+          title="刷新历史"
+        ></button>
+      </div>
+      <nav id="sessions" aria-label="历史会话"></nav>
+      <footer class="row">
+        <span id="connection">连接中</span
+        ><a href="replay.html" target="_blank" rel="noopener" data-icon="play">离线回放</a>
+      </footer>
+    </aside>
+    <main>
+      <header class="row toolbar">
+        <button class="square" id="menu" data-icon="menu" aria-label="切换会话"></button>
+        <div class="title">
+          <h1 id="title">新对话</h1>
+          <button id="copy" title="复制会话 ID" disabled>
+            <span id="sessionID">正在连接…</span><span data-icon="copy"></span>
+          </button>
+        </div>
+        <span class="model" id="model"></span>
+        <button id="inspect" class="square" data-icon="layers" aria-label="上下文详情"></button>
+      </header>
+      <div id="scroll">
+        <div class="center" id="thread" role="log" aria-label="聊天记录"></div>
+        <div class="center welcome" id="welcome" hidden>
+          <div class="bot large"></div>
+          <h2>今天想聊点什么？</h2>
+          <p>我是家庭教育助手，可以帮你解读学情、安排练习，也可以一起聊聊亲子沟通。</p>
+          <div id="suggestions">
+            <button data-icon="report">
+              <span>查看学习报告</span><small>帮我看看朵朵的期中成绩，哪一科最需要关注？</small>
+            </button>
+            <button data-icon="chat">
+              <span>聊聊亲子沟通</span><small>孩子不喜欢我盯着写作业，我该怎么陪她？</small>
+            </button>
+            <button data-icon="globe">
+              <span>搜索公开信息</span><small>帮我查一下近期教育部关于小学生阅读的通知。</small>
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="center composer">
+        <div id="notice" role="status" hidden></div>
+        <form id="compose">
+          <textarea
+            rows="2"
+            id="question"
+            aria-label="输入消息"
+            placeholder="输入消息，Enter 发送，Shift + Enter 换行"
+            maxlength="24000"
+            disabled
+          ></textarea>
+          <div class="row">
+            <span class="hint" data-icon="bolt" id="hint">家庭教育助手</span>
+            <button type="submit" class="primary" id="send" data-icon="send" disabled>发送</button>
+          </div>
+        </form>
+        <div class="privacy">回复由 AI 生成 · 成绩报告为模拟数据，请勿输入真实学生隐私</div>
+      </div>
+    </main>
+    <aside id="inspector" aria-label="上下文详情">
+      <header class="row">
+        <h2 data-icon="layers">上下文监视器</h2>
+        <button class="square close" aria-label="关闭详情" data-icon="close"></button>
+      </header>
+      <section>
+        <div class="row">
+          <h3>上下文用量</h3>
+          <small>本地估算</small>
+        </div>
+        <div id="usage">等待会话数据</div>
+      </section>
+      <section>
+        <div class="row">
+          <h3 data-icon="summary">历史摘要</h3>
+          <small id="revision"></small>
+        </div>
+        <div id="summary"></div>
+      </section>
+      <section>
+        <div class="row">
+          <h3 data-icon="tool">工具调用</h3>
+          <small id="toolCount"></small>
+        </div>
+        <div id="tools"></div>
+      </section>
+    </aside>
+    <dialog id="deleteDialog" aria-labelledby="deleteTitle" aria-describedby="deleteWarning">
+      <h3 id="deleteTitle">删除这段对话？</h3>
+      <b id="deleteName"></b>
+      <small id="deleteID"></small>
+      <p id="deleteWarning"></p>
+      <div class="actions">
+        <button id="cancelDelete" autofocus>取消</button>
+        <button id="confirmDelete" class="primary">永久删除</button>
+      </div>
+    </dialog>
+    <dialog id="modal">
+      <header class="row">
+        <h3 id="modalTitle"></h3>
+        <button class="square close" data-icon="close" aria-label="关闭"></button>
+      </header>
+      <div id="detail"></div>
+    </dialog>
+  </body>
+</html>

@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"os"
 	"slices"
 	"testing"
@@ -41,6 +42,58 @@ func TestSessions(t *testing.T) {
 	}
 }
 
+func TestDeleteSession(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		last   int64
+		failAt string
+	}{
+		{"complete", 4, ""},
+		{"updated", 6, ""},
+		{"missing", 0, ""},
+		{"rollback", 4, "cm_turns"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			mock.ExpectBegin()
+			rows := sqlmock.NewRows([]string{"last_seq"})
+			if tc.last > 0 {
+				rows.AddRow(tc.last)
+			}
+			mock.ExpectQuery("SELECT last_seq FROM cm_sessions WHERE session_id=? FOR UPDATE").WithArgs("selected").WillReturnRows(rows)
+			var want error
+			if tc.last != 4 {
+				want = cm.ErrConflict
+			} else {
+				for _, table := range []string{"cm_summaries", "cm_messages", "cm_turns", "chat_sessions", "cm_sessions"} {
+					query := mock.ExpectExec("DELETE FROM " + table + " WHERE session_id=?").WithArgs("selected")
+					if table == tc.failAt {
+						want = errors.New("delete failed")
+						query.WillReturnError(want)
+						break
+					}
+					query.WillReturnResult(sqlmock.NewResult(0, 1))
+				}
+			}
+			if want == nil {
+				mock.ExpectCommit()
+			} else {
+				mock.ExpectRollback()
+			}
+			if err := (Sessions{DB: db}).Delete(t.Context(), "selected", 4); !errors.Is(err, want) {
+				t.Fatalf("got %v, want %v", err, want)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestMySQLIntegrationSessions(t *testing.T) {
 	dsn := os.Getenv("MYSQL_TEST_DSN")
 	if dsn == "" {
@@ -65,10 +118,11 @@ func TestMySQLIntegrationSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := "test-cli-" + rand.Text()
+	tables := []string{"chat_sessions", "cm_summaries", "cm_messages", "cm_turns", "cm_sessions"}
 	defer func() {
 		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
-		for _, table := range []string{"chat_sessions", "cm_messages", "cm_turns", "cm_sessions"} {
+		for _, table := range tables {
 			if _, err := db.ExecContext(cleanup, "DELETE FROM "+table+" WHERE session_id=?", id); err != nil {
 				t.Error(err)
 			}
@@ -102,5 +156,17 @@ func TestMySQLIntegrationSessions(t *testing.T) {
 		return item.ID == id && item.Title == "应用题练习" && item.Updated != "-"
 	}) {
 		t.Fatal("missing persisted session title")
+	}
+	if err := store.SaveSummary(ctx, id, cm.Summary{Text: "应用题练习", CoveredThroughID: "a", CoveredThroughSeq: 2, Revision: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessions.Delete(ctx, id, 2); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range tables {
+		var count int
+		if err := other.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table+" WHERE session_id=?", id).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("%s still contains %d records: %v", table, count, err)
+		}
 	}
 }

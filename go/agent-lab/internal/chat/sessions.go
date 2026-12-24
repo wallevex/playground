@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	cm "github.com/wallevex/playground/go/agent-lab/contextmanager"
 )
 
-// Sessions 只管理应用层的标题和活跃时间，历史和摘要仍由 Context Manager 的 Store 管理。
+// Sessions 管理会话列表、标题以及整段会话的删除。
 type Sessions struct{ DB *sql.DB }
 
 type Session struct {
@@ -31,6 +33,32 @@ func (s Sessions) Touch(ctx context.Context, id, title string) error {
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO chat_sessions(session_id,title) VALUES (?,?)
         ON DUPLICATE KEY UPDATE updated_at=CURRENT_TIMESTAMP(6)`, id, title)
 	return err
+}
+
+// Delete 与追加消息和保存摘要锁定同一行，避免删除确认后新增的消息。
+func (s Sessions) Delete(ctx context.Context, id string, expectedSeq int64) error {
+	if id == "" || expectedSeq <= 0 {
+		return cm.ErrConflict
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var last int64
+	err = tx.QueryRowContext(ctx, "SELECT last_seq FROM cm_sessions WHERE session_id=? FOR UPDATE", id).Scan(&last)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && last != expectedSeq) {
+		return cm.ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	for _, table := range []string{"cm_summaries", "cm_messages", "cm_turns", "chat_sessions", "cm_sessions"} {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE session_id=?", id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // 早期的会话可能只有 cm_* 数据，此时用第一条用户消息作为标题。

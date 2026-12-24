@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="650" viewBox="0 0 1000 650" role="img" aria-labelledby="title desc">
+<title id="title">ContextManager 代码架构</title>
+<desc id="desc">聊天服务每轮调用 Prepare，Eino 中间件在每次模型调用前调用 Compact。管理器依赖 Store、TokenCounter 和 Summarizer。业务层单独提交整轮原文。</desc>
+<g font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, Arial, sans-serif">
+<rect x="0" y="0" width="1000" height="650" rx="0" fill="#fff" stroke="none" stroke-width="1.5"/>
+<rect x="26" y="21" width="42" height="33" rx="6" fill="#162e49" stroke="none" stroke-width="1.5"/>
+<text x="47" y="44" font-size="19" font-weight="700" fill="#fff" text-anchor="middle">01</text>
+<text x="83" y="47" font-size="28" font-weight="700" fill="#162e49" text-anchor="start">ContextManager 代码架构</text>
+<text x="970" y="44" font-size="18" font-weight="400" fill="#49617b" text-anchor="end">调用方、管理器与三个依赖接口</text>
+<rect x="92" y="82" width="324" height="94" rx="10" fill="#eaf2ff" stroke="#9fbeeb" stroke-width="1.5"/>
+<rect x="584" y="82" width="324" height="94" rx="10" fill="#e0f5f0" stroke="#8ccfc3" stroke-width="1.5"/>
+<text x="254" y="120" font-size="25" font-weight="700" fill="#2059aa" text-anchor="middle">chat.Service.Ask</text>
+<text x="254" y="153" font-size="20" font-weight="400" fill="#223f59" text-anchor="middle">收集本轮原始消息</text>
+<text x="746" y="120" font-size="25" font-weight="700" fill="#006b63" text-anchor="middle">Eino 中间件</text>
+<text x="746" y="153" font-size="19" font-weight="400" fill="#223f59" text-anchor="middle">BeforeModelRewriteState</text>
+<path d="M416 129 H583" fill="none" stroke="#49617b" stroke-width="2.2"/>
+<path d="M583 129 l-11 -5.5 v11 Z" fill="#49617b"/>
+<text x="500" y="116" font-size="18" font-weight="600" fill="#49617b" text-anchor="middle">Runner.Run</text>
+<path d="M254 176 V246" fill="none" stroke="#2059aa" stroke-width="2.2"/>
+<path d="M254 246 l-5.5 -11 h11 Z" fill="#2059aa"/>
+<text x="270" y="217" font-size="19" font-weight="600" fill="#2059aa" text-anchor="start">每轮开始</text>
+<path d="M746 176 V246" fill="none" stroke="#006b63" stroke-width="2.2"/>
+<path d="M746 246 l-5.5 -11 h11 Z" fill="#006b63"/>
+<text x="762" y="217" font-size="19" font-weight="600" fill="#006b63" text-anchor="start">每次模型调用前</text>
+<rect x="114" y="247" width="796" height="198" rx="14" fill="#f5f8fc" stroke="#b2c4d8" stroke-width="1.5"/>
+<text x="512" y="282" font-size="26" font-weight="700" fill="#162e49" text-anchor="middle">ContextManager</text>
+<rect x="138" y="299" width="361" height="93" rx="10" fill="#fff" stroke="#a6c2ec" stroke-width="1.5"/>
+<rect x="525" y="299" width="361" height="93" rx="10" fill="#fff" stroke="#96cec5" stroke-width="1.5"/>
+<text x="318" y="335" font-size="25" font-weight="700" fill="#2059aa" text-anchor="middle">Prepare</text>
+<text x="318" y="370" font-size="19" font-weight="400" fill="#223f59" text-anchor="middle">组装模型输入，按需保存累计摘要</text>
+<text x="705" y="335" font-size="25" font-weight="700" fill="#006b63" text-anchor="middle">Compact</text>
+<text x="705" y="370" font-size="19" font-weight="400" fill="#223f59" text-anchor="middle">压缩运行时消息，不读写存储</text>
+<text x="512" y="426" font-size="18" font-weight="600" fill="#49617b" text-anchor="middle">Status  查询用量与预算         ·         UpdateSummary  手动更新摘要</text>
+<path d="M92 129 H43 V505 H118 V531" fill="none" stroke="#2059aa" stroke-width="2.2"/>
+<path d="M118 531 l-5.5 -11 h11 Z" fill="#2059aa"/>
+<rect x="20" y="232" width="46" height="169" rx="0" fill="#fff" stroke="none" stroke-width="1.5"/>
+<text x="43" y="254" font-size="18" font-weight="600" fill="#2059aa" text-anchor="middle">成</text>
+<text x="43" y="277" font-size="18" font-weight="600" fill="#2059aa" text-anchor="middle">功</text>
+<text x="43" y="300" font-size="18" font-weight="600" fill="#2059aa" text-anchor="middle">后</text>
+<text x="43" y="323" font-size="18" font-weight="600" fill="#2059aa" text-anchor="middle">写</text>
+<text x="43" y="346" font-size="18" font-weight="600" fill="#2059aa" text-anchor="middle">入</text>
+<text x="43" y="369" font-size="18" font-weight="600" fill="#2059aa" text-anchor="middle">整</text>
+<text x="43" y="392" font-size="18" font-weight="600" fill="#2059aa" text-anchor="middle">轮</text>
+<path d="M212 445 V531" fill="none" stroke="#49617b" stroke-width="2.2"/>
+<path d="M212 531 l-5.5 -11 h11 Z" fill="#49617b"/>
+<text x="226" y="495" font-size="18" font-weight="500" fill="#49617b" text-anchor="start">读写历史与摘要</text>
+<path d="M512 445 V531" fill="none" stroke="#49617b" stroke-width="2.2"/>
+<path d="M512 531 l-5.5 -11 h11 Z" fill="#49617b"/>
+<text x="526" y="495" font-size="18" font-weight="500" fill="#49617b" text-anchor="start">统计输入用量</text>
+<path d="M832 445 V531" fill="none" stroke="#49617b" stroke-width="2.2"/>
+<path d="M832 531 l-5.5 -11 h11 Z" fill="#49617b"/>
+<text x="846" y="495" font-size="18" font-weight="500" fill="#49617b" text-anchor="start">合并历史消息</text>
+<rect x="26" y="532" width="300" height="95" rx="10" fill="#f5f8fc" stroke="#c8d6e2" stroke-width="1.5"/>
+<text x="176" y="570" font-size="24" font-weight="700" fill="#162e49" text-anchor="middle">Store</text>
+<text x="176" y="604" font-size="19" font-weight="400" fill="#49617b" text-anchor="middle">MySQL</text>
+<rect x="350" y="532" width="300" height="95" rx="10" fill="#f5f8fc" stroke="#c8d6e2" stroke-width="1.5"/>
+<text x="500" y="570" font-size="24" font-weight="700" fill="#162e49" text-anchor="middle">TokenCounter</text>
+<text x="500" y="604" font-size="19" font-weight="400" fill="#49617b" text-anchor="middle">Qwen 分词器 / 字符数估算</text>
+<rect x="674" y="532" width="300" height="95" rx="10" fill="#f5f8fc" stroke="#c8d6e2" stroke-width="1.5"/>
+<text x="824" y="570" font-size="24" font-weight="700" fill="#162e49" text-anchor="middle">Summarizer</text>
+<text x="824" y="604" font-size="19" font-weight="400" fill="#49617b" text-anchor="middle">LLM 摘要 / 抽取式摘要</text>
+</g>
+</svg>
