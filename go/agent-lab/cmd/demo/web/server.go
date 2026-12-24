@@ -16,8 +16,8 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/wallevex/playground/go/agent-lab/chat"
 	cm "github.com/wallevex/playground/go/agent-lab/contextmanager"
-	"github.com/wallevex/playground/go/agent-lab/internal/chat"
 )
 
 //go:embed index.html style.css app.js replay.html
@@ -196,7 +196,7 @@ func (s *server) send(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	item, err := s.sessions.Find(ctx, input.ID)
 	if err != nil {
-		fail(w, 500, "读取会话失败")
+		fail(w, 500, turnFailure(&chat.TurnError{Stage: "读取会话", Err: err}, input.Question))
 		return
 	}
 	if item.LastSeq != input.LastSeq {
@@ -218,7 +218,7 @@ func (s *server) send(w http.ResponseWriter, r *http.Request) {
 	question := strings.TrimSpace(input.Question)
 	answer, err := s.chat.Ask(ctx, item.ID, question, func(call schema.ToolCall) { emit("tool", call.Function.Name) })
 	if err != nil {
-		emit("error", publicError(err))
+		emit("error", turnFailure(err, question))
 		return
 	}
 	emit("answer", answer)
@@ -229,23 +229,4 @@ func (s *server) send(w http.ResponseWriter, r *http.Request) {
 		emit("warning", "对话已保存，标题或时间未更新。")
 	}
 	emit("done", item.Title)
-}
-
-func publicError(err error) string {
-	switch {
-	case errors.Is(err, cm.ErrBudgetExceeded):
-		return "输入超过可用空间。请缩短问题、限定报告期，或用 -input 4096 启动服务。"
-	case errors.Is(err, cm.ErrConflict):
-		return "会话已更新，请刷新后重试。"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "请求超时，请检查网络后重试。"
-	case strings.Contains(err.Error(), "IQS_API_KEY"):
-		return "联网搜索需要配置 IQS_API_KEY。"
-	case strings.Contains(err.Error(), "IQS 搜索失败"):
-		return "联网搜索暂时不可用，请检查 IQS 服务或稍后重试。"
-	case strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), "403"):
-		return "模型鉴权失败，请检查百炼密钥和模型访问权限。"
-	default:
-		return "本轮未完成，请检查模型连接或稍后重试。"
-	}
 }

@@ -40,8 +40,9 @@ var managerConfig = cm.Config{
 
 // 在线摘要器的输入预算包含摘要指令和序列化后的历史消息。
 var summaryConfig = llm.Config{
-	Model:          modelName,
-	MaxInputTokens: 3000,
+	Model:           modelName,
+	MaxInputTokens:  3000,
+	MaxOutputTokens: 512,
 }
 
 func prepareRequest(sessionID string, report *schema.ToolInfo) cm.PrepareRequest {

@@ -67,6 +67,22 @@ func (m *ContextManager) Compact(ctx context.Context, req CompactRequest) (*Comp
 			return nil, err
 		}
 	}
+	// 新工具结果可能挤掉摘要的空间。只移除历史摘要，保留活跃轮次。
+	if !m.fits(usage) {
+		activeLen := len(msgs) - active
+		for i, msg := range input.Messages[:len(input.Messages)-activeLen] {
+			if !isSummary(msg) {
+				continue
+			}
+			input.Messages = replaceRange(input.Messages, i, i+1, nil)
+			result.RemovedMessages++
+			usage, err = m.count(ctx, input)
+			if err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
 	if !m.fits(usage) {
 		return nil, ErrBudgetExceeded
 	}
@@ -92,6 +108,11 @@ func (m *ContextManager) compactHistory(ctx context.Context, input ModelContext,
 		return input, 0, err
 	}
 	text, err := m.summarize(ctx, previous, input.Messages[start:start+cut], input.Model)
+	if summaryTooLong(err) {
+		// 摘要无法容纳时只裁剪历史，本轮用户消息和工具调用组保持完整。
+		input.Messages = replaceRange(input.Messages, start, start+cut, nil)
+		return input, cut, nil
+	}
 	if err != nil {
 		return input, 0, err
 	}

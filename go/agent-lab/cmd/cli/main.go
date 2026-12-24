@@ -15,11 +15,11 @@ import (
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/wallevex/playground/go/agent-lab/chat"
 	cm "github.com/wallevex/playground/go/agent-lab/contextmanager"
 	"github.com/wallevex/playground/go/agent-lab/contextmanager/counters/qwen"
 	"github.com/wallevex/playground/go/agent-lab/contextmanager/stores/mysql"
 	"github.com/wallevex/playground/go/agent-lab/contextmanager/summarizers/llm"
-	"github.com/wallevex/playground/go/agent-lab/internal/chat"
 	"github.com/wallevex/playground/go/agent-lab/models"
 )
 

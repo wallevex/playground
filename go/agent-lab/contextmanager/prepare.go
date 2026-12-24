@@ -48,6 +48,11 @@ func (m *ContextManager) Prepare(ctx context.Context, req PrepareRequest) (*Prep
 		}
 		if cut > 0 && m.cfg.AutoSummary {
 			next, err = m.generate(ctx, previous, records[:cut], req.Model)
+			if summaryTooLong(err) {
+				// 本轮只用近期完整轮次，不覆盖旧摘要，也不推进历史游标。
+				next = nil
+				cut, err = m.historyCut(ctx, plan, end-len(records), end, 0)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -63,10 +68,19 @@ func (m *ContextManager) Prepare(ctx context.Context, req PrepareRequest) (*Prep
 			input, usage, next, cut = original, before, previous, 0
 		}
 	}
+	// 当前问题很长时，即使摘要本身合规，整体输入也可能容不下它。
+	if !m.fits(usage) && next != nil {
+		next = nil
+		input.Messages = assemble(req, nil, records[cut:])
+		usage, err = m.count(ctx, input)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if !m.fits(usage) {
 		return nil, ErrBudgetExceeded
 	}
-	if cut > 0 && m.cfg.AutoSummary {
+	if cut > 0 && m.cfg.AutoSummary && next != nil {
 		if err = m.store.SaveSummary(ctx, req.SessionID, *next); err != nil {
 			return nil, err
 		}

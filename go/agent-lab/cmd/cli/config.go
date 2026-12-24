@@ -30,4 +30,4 @@ var managerConfig = cm.Config{
 	ToolResultMaxRunes: 4000,
 }
 
-var summaryConfig = llm.Config{Model: modelName, MaxInputTokens: 24000}
+var summaryConfig = llm.Config{Model: modelName, MaxInputTokens: 24000, MaxOutputTokens: 512}

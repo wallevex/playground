@@ -4,11 +4,10 @@
 
 | 入口 | 用途 | 依赖 |
 | --- | --- | --- |
-| [cmd/server](cmd/server/main.go) | 浏览器多轮聊天、切换会话、查看上下文和工具结果 | 与终端共用 MySQL、模型和工具 |
-| [离线回放](internal/web/replay.html) | 回放 12 轮家长咨询，观察工具调用和上下文压缩 | 仅需浏览器，可离线演示 |
+| [cmd/demo](cmd/demo/main.go) | 浏览器多轮聊天、切换会话、查看上下文和工具结果 | 与终端共用 MySQL、模型和工具 |
+| [离线回放](cmd/demo/web/replay.html) | 回放 12 轮家长咨询，观察工具调用和上下文压缩 | 仅需浏览器，可离线演示 |
 | [cmd/cli](cmd/cli/main.go) | 终端多轮聊天、查看会话和续聊 | MySQL、百炼 API Key、本地分词文件，联网搜索另需 IQS API Key |
 | [examples/tools](examples/tool/main.go) | 直接调用一个 Eino 工具 | 报告可离线查询，联网搜索需要 IQS API Key |
-| [cmd/demo](cmd/demo/main.go) | 单轮提问，模型自主选择工具 | 百炼 API Key，调用搜索时另需 IQS API Key |
 | [examples/prepare](examples/prepare/main.go) | 加载多轮历史，观察摘要和上下文预算 | MySQL、百炼 API Key、本地分词文件 |
 
 ## 浏览器多轮对话
@@ -16,18 +15,18 @@
 在 `agent-lab` 目录准备 `models/tokenizer.json` 和 MySQL 数据库。设置环境变量 `MYSQL_DSN`、`DASHSCOPE_API_KEY`，联网搜索另需 `IQS_API_KEY`。Web 服务也会从当前目录的 `.env.local` 读取这三项，每行一个 `KEY=VALUE`，已有环境变量优先。密钥只在服务端使用。
 
 ```powershell
-go run ./cmd/server
+go run ./cmd/demo
 ```
 
-打开 [本机聊天页](http://127.0.0.1:8080/)。左侧可按标题或 ID 搜索并继续终端里的对话。点击「新对话」分配新 ID，首轮成功后才会写入历史并生成标题。刷新页面会恢复地址栏里的会话，草稿仅在当前页面内保留。请避免多个客户端同时向同一会话发送问题。
+打开 [本机聊天页](http://127.0.0.1:8088/)。左侧可按标题或 ID 搜索并继续终端里的对话。点击「新对话」分配新 ID，首轮成功后才会写入历史并生成标题。刷新页面会恢复地址栏里的会话，草稿仅在当前页面内保留。请避免多个客户端同时向同一会话发送问题。
 
-右侧显示当前会话的输入用量、累计摘要和工具调用，点击工具可查看参数和返回结果。输入 `/status` 可刷新状态。默认输入空间为 1,024 tokens，长搜索可用 `go run ./cmd/server -input 4096`。可用 `-port 8081` 更换端口，`-auto-title=false` 关闭模型生成标题，`-migrate=false` 跳过建表。服务只监听本机，未做用户隔离，能访问本机端口的人能看到所配置数据库内的全部会话。
+右侧显示当前会话的输入用量、累计摘要和工具调用，点击工具可查看参数和返回结果。输入 `/status` 可刷新状态。默认输入空间为 4,096 tokens，可用 `-input` 调整。可用 `-port 8081` 更换端口，`-auto-title=false` 关闭模型生成标题，`-migrate=false` 跳过建表。服务只监听本机，未做用户隔离，能访问本机端口的人能看到所配置数据库内的全部会话。
 
 会话右侧的垃圾桶按钮可删除单个会话。核对标题和 ID 后点击「永久删除」，会在同一事务内清除该会话的标题、轮次、消息（含工具调用及结果）、摘要和会话记录。网页版和终端共享这些数据，删除无法撤销。尚未发送过的草稿只在本页清除。
 
 ## 离线回放
 
-在网页左下角点击「离线回放」，或直接打开 [internal/web/replay.html](internal/web/replay.html)。可以单独复制这个 HTML 文件到演示电脑。按左右方向键切换轮次，空格播放或暂停。点击趋势图上的节点也可以定位到对应轮次。
+在网页左下角点击「离线回放」，或直接打开 [cmd/demo/web/replay.html](cmd/demo/web/replay.html)。可以单独复制这个 HTML 文件到演示电脑。按左右方向键切换轮次，空格播放或暂停。点击趋势图上的节点也可以定位到对应轮次。
 
 1. **第 1 轮**　展开学习报告工具，查看调用参数和返回结果。点击「查看模型输入」切换工具调用前后的两次请求。
 2. **第 4 轮**　点击「对比」查看 `Prepare` 如何将前三轮合并为持久摘要，输入从 898 降至 584 tokens。
@@ -67,11 +66,11 @@ Status
 
 终端演示默认使用 1,024 tokens 的输入预算，输入达到 871 tokens 时会检查是否需要压缩，摘要消息最多占 128 tokens。较长的联网搜索结果可能单独撑满预算，演示压缩时建议先用学习报告和简短追问。
 
-每次提问都会运行 [Prepare、Eino Agent 和 Compact 中间件](internal/chat/service.go)。完整回复生成后，应用将用户消息、工具调用、工具返回及最终回答作为一轮追加到 MySQL。空会话和失败的轮次不会写入历史。预算与超时设置见 [config.go](cmd/cli/config.go)。
+每次提问都会运行 [Prepare、Eino Agent 和 Compact 中间件](chat/service.go)。完整回复生成后，应用将用户消息、工具调用、工具返回及最终回答作为一轮追加到 MySQL。空会话和失败的轮次不会写入历史。预算与超时设置见 [config.go](cmd/cli/config.go)。
 
-新会话第一次成功回复后，程序会先显示回答，再额外调用一次千问，根据首问和最终回答生成最多 16 个字的[标题](internal/chat/title.go)。标题请求不附带工具定义或工具原始结果。生成超时、失败或关闭自动标题时，使用最多 20 个字符的首问片段，可能包含原文中的姓名等信息。后续对话只刷新活跃时间。
+新会话第一次成功回复后，程序会先显示回答，再额外调用一次千问，根据首问和最终回答生成最多 16 个字的[标题](chat/title.go)。标题请求不附带工具定义或工具原始结果。生成超时、失败或关闭自动标题时，使用最多 20 个字符的首问片段，可能包含原文中的姓名等信息。后续对话只刷新活跃时间。
 
-默认创建缺失的 `cm_*` 表和应用层的 [chat_sessions](internal/chat/sessions.go) 表。标题和活跃时间单独存放，不参与模型输入和摘要。已有的 `cm_*` 历史无需改表，列表会用首问片段显示旧会话。表都已就绪时可用 `-migrate=false` 禁用建表。
+默认创建缺失的 `cm_*` 表和应用层的 [chat_sessions](chat/sessions.go) 表。标题和活跃时间单独存放，不参与模型输入和摘要。已有的 `cm_*` 历史无需改表，列表会用首问片段显示旧会话。表都已就绪时可用 `-migrate=false` 禁用建表。
 
 ## 直接调用工具
 
@@ -89,15 +88,13 @@ go run ./examples/tools search "教育部 最新 义务教育 政策"
 
 ## 由 Agent 选择工具
 
-```powershell
-$env:DASHSCOPE_API_KEY = '你的百炼 API Key'
-$env:IQS_API_KEY = '你的阿里云 IQS API Key' # 仅联网搜索时需要
-go run ./cmd/demo "朵朵第 10 周的应用题比第 9 周进步了吗？"
-go run ./cmd/demo "查一下教育部最近发布的中小学科学教育政策，附上来源。"
-go run ./cmd/demo "孩子一写作业就让我走开，我该怎么回应？"
-```
+启动网页版或终端后，可以试试以下问题。
 
-[agent](agent/agent.go) 注册两个工具，模型配置在 [cmd/demo/config.go](cmd/demo/config.go)。每次运行处理一个问题，打印模型的工具调用和回答，不写入 MySQL。可用 `go test ./agent -v` 在本地模拟模型请求，验证工具注册与报告回传。
+- 朵朵第 10 周的应用题比第 9 周进步了吗？
+- 查一下教育部最近发布的中小学科学教育政策，附上来源。
+- 孩子一写作业就让我走开，我该怎么回应？
+
+[agent](agent/agent.go) 注册两个工具，网页版的模型和输入预算配置在 [cmd/demo/main.go](cmd/demo/main.go)。可用 `go test ./agent -v` 在本地模拟模型请求，验证工具注册与报告回传。
 
 请使用虚构数据。提问及工具结果会发送给百炼，搜索关键词会发送给阿里云 IQS。示例会拦截已知学生姓名和部分分数、联系方式写法，无法识别全部个人信息。
 
@@ -149,7 +146,7 @@ go test ./examples/prepare -run TestParentConversation -v
 | 接口 | 实现包（相对于模块根目录） | 用法 |
 | --- | --- | --- |
 | Store | [stores/mysql](contextmanager/stores/mysql) | `mysql.Open(ctx, dsn)` 或 `mysql.New(db)` |
-| Summarizer | [summarizers/llm](contextmanager/summarizers/llm) | `llm.New(chatModel, counter, llm.Config{Model: modelName, MaxInputTokens: 16000})` |
+| Summarizer | [summarizers/llm](contextmanager/summarizers/llm) | `llm.New(chatModel, counter, llm.Config{Model: modelName, MaxInputTokens: 16000, MaxOutputTokens: 1024})` |
 | Summarizer | [summarizers/extractive](contextmanager/summarizers/extractive) | `extractive.Summarizer{Counter: counter, Model: modelName}`，用于离线演示 |
 | TokenCounter | [counters/qwen](contextmanager/counters/qwen) | `qwen.New(path)` |
 | TokenCounter | [counters/approx](contextmanager/counters/approx) | `approx.Counter{}` |
@@ -175,7 +172,7 @@ modelName := qwen.FlashModel
 counter, err := qwen.New("models/tokenizer.json")
 if err != nil { return err }
 summarizer, err := llm.New(chatModel, counter, llm.Config{
-    Model: modelName, MaxInputTokens: 16000,
+    Model: modelName, MaxInputTokens: 16000, MaxOutputTokens: 1024,
 })
 if err != nil { return err }
 
@@ -316,13 +313,12 @@ fmt.Println(usage.TotalTokens) // 16，含角色、结束标记和生成提示
 
 ### 摘要预算
 
-`SummarizeRequest` 只传旧摘要 `Previous`、本次新增消息 `Messages` 和正文上限 `MaxOutputTokens`。
+Web demo 在 4,096 tokens 的输入窗口中为整条摘要消息预留 512 tokens，CLI 则在 1,024 tokens 中预留 128 tokens。假设摘要标签和消息格式占用 21 tokens，两者的正文目标分别为 491 和 107 tokens。摘要模型首次生成和重试都使用 `max_tokens=512`，提示词中不指定 Token 数量。
 
-1. ContextManager 用主模型的计数器估算空摘要消息的开销，从 `SummaryMaxTokens` 中扣除后得到正文上限。总预算不超过主模型可用输入空间，空间不足时直接返回 `ErrBudgetExceeded`。
-2. `llm.New` 接收摘要模型的计数器和 `llm.Config`。其中 `Model` 用于计数，`MaxInputTokens` 必须为正数，设置时需为生成留出空间。摘要器对完整指令、旧摘要和序列化消息计数，输入超限时直接返回 `ErrBudgetExceeded`，不调用模型，也不分批。
-3. 摘要器只返回正文。ContextManager 按主模型格式包装后再次计数。若超限，保留原始资料并收紧正文上限，最多重试一次。仍然超限、输出为空或模型返回截断结果时都不会保存摘要。
-
-例如，整条摘要消息预算为 1000 tokens，空摘要消息占用 30 tokens，则首次请求的正文上限为 970 tokens。主模型和摘要模型可以分别使用自己的计数器。
+1. ContextManager 在主模型可用输入空间内，从 `SummaryMaxTokens` 扣除空摘要消息的开销，得到 `SummarizeRequest.TargetTokens`。离线截取器按这个目标裁剪正文。
+2. 在线摘要器通过 `llm.Config.MaxInputTokens` 限制完整指令、旧摘要和新增消息的输入总量，通过 `llm.Config.MaxOutputTokens` 设置 API 输出上限。两项都必须为正数。输入超限时直接返回 `ErrBudgetExceeded`，不调用模型。
+3. ContextManager 按主模型格式包装摘要并计数。若超出预算，就调低正文目标并设置 `Retry=true`，用更精简的指令重试一次。仍超预算时，从末尾逐句删除并重新计数。裁短的摘要可能丢失细节，数据库保留原始消息。
+4. 如果一句也放不下、摘要请求输入超限，或摘要模型因长度限制中断，`Prepare` 和 `Compact` 会跳过本次摘要，保留能放下的近期完整轮次和当前问题。此时不更新已保存的摘要。手动调用 `UpdateSummary` 时，无法生成可用摘要仍会返回错误。
 
 ## 验证
 

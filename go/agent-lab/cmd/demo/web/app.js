@@ -171,7 +171,7 @@ async function request(url, options) {
   try {
     res = await fetch(url, options);
   } catch {
-    throw new Error("无法连接本机服务，请确认已运行 go run ./cmd/server。");
+    throw new Error("无法连接本机服务，请确认已运行 go run ./cmd/demo。");
   }
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || "请求失败，请稍后刷新。");
   return res;
@@ -458,6 +458,7 @@ $("compose").onsubmit = async (e) => {
   const pending = assistant();
   bottom();
   let saved = false;
+  let sendError = "";
   try {
     await stream({ ID, Question: text, LastSeq }, (event) => {
       if (event.type === "tool") pending.textContent = "正在" + toolLabel(event.text) + "…";
@@ -469,7 +470,8 @@ $("compose").onsubmit = async (e) => {
       }
     });
   } catch (err) {
-    notice(err.message);
+    sendError = err.message;
+    notice(sendError);
     if (!saved) {
       drafts.set(ID, text);
       question.value = text;
@@ -484,13 +486,15 @@ $("compose").onsubmit = async (e) => {
     } catch (err) {
       notice("无法同步最新记录，请刷新会话后再发送。");
     }
+    // 同步列表或历史也可能失败，保留最先发生的发送错误。
+    if (sendError) notice(sendError);
     setBusy(false);
     question.focus();
   }
 };
 if (location.protocol === "file:") {
-  notice("请在 agent-lab 目录运行 go run ./cmd/server，然后打开 ");
-  const link = el("a", "", "http://127.0.0.1:8080");
+  notice("请在 agent-lab 目录运行 go run ./cmd/demo，然后打开 ");
+  const link = el("a", "", "http://127.0.0.1:8088");
   link.href = link.textContent;
   $("notice").append(link);
   setBusy(true);

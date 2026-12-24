@@ -14,9 +14,9 @@ import (
 func TestSummarizeRespectsBodyBudget(t *testing.T) {
 	s := Summarizer{Counter: approx.Counter{}}
 	req := cm.SummarizeRequest{
-		Previous:        "已知事实",
-		Messages:        []*schema.Message{schema.UserMessage(strings.Repeat("很长的输入", 100))},
-		MaxOutputTokens: 80,
+		Previous:     "已知事实",
+		Messages:     []*schema.Message{schema.UserMessage(strings.Repeat("很长的输入", 100))},
+		TargetTokens: 80,
 	}
 	text, err := s.Summarize(t.Context(), req)
 	if err != nil || !strings.HasPrefix(text, req.Previous) || !strings.HasSuffix(text, "[已截短]") {
@@ -30,10 +30,10 @@ func TestSummarizeRespectsBodyBudget(t *testing.T) {
 		}
 		return u.TotalTokens
 	}
-	if n := count(text) - count(""); n > req.MaxOutputTokens || n < req.MaxOutputTokens-1 {
+	if n := count(text) - count(""); n > req.TargetTokens || n < req.TargetTokens-1 {
 		t.Fatalf("unexpected body size: %d", n)
 	}
-	req.MaxOutputTokens = 1
+	req.TargetTokens = 1
 	if _, err := s.Summarize(t.Context(), req); !errors.Is(err, cm.ErrBudgetExceeded) {
 		t.Fatalf("expected budget error, got %v", err)
 	}

@@ -39,14 +39,14 @@ func (c *inputCounter) Count(_ context.Context, in cm.ModelContext) (cm.TokenUsa
 func TestSummarizeChecksOnlyActualModelInput(t *testing.T) {
 	for _, limit := range []int{99, 100} {
 		chat, counter := &testModel{}, &inputCounter{t: t}
-		s, err := New(chat, counter, Config{Model: "summary-model", MaxInputTokens: limit})
+		s, err := New(chat, counter, Config{Model: "summary-model", MaxInputTokens: limit, MaxOutputTokens: 512})
 		if err != nil {
 			t.Fatal(err)
 		}
 		got, err := s.Summarize(t.Context(), cm.SummarizeRequest{
-			Previous:        "旧摘要",
-			Messages:        []*schema.Message{schema.UserMessage("新消息")},
-			MaxOutputTokens: 20,
+			Previous:     "旧摘要",
+			Messages:     []*schema.Message{schema.UserMessage("新消息")},
+			TargetTokens: 20,
 		})
 		if counter.calls != 1 {
 			t.Fatalf("counted %d times, want one input check", counter.calls)
@@ -61,8 +61,10 @@ func TestSummarizeChecksOnlyActualModelInput(t *testing.T) {
 	}
 }
 
-func TestNewRequiresPositiveInputLimit(t *testing.T) {
-	if _, err := New(&testModel{}, &inputCounter{t: t}, Config{}); err == nil {
-		t.Fatal("missing input limit accepted")
+func TestNewRequiresPositiveLimits(t *testing.T) {
+	for _, cfg := range []Config{{MaxOutputTokens: 512}, {MaxInputTokens: 2000}} {
+		if _, err := New(&testModel{}, &inputCounter{t: t}, cfg); err == nil {
+			t.Fatalf("missing limit accepted: %+v", cfg)
+		}
 	}
 }

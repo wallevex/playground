@@ -339,11 +339,14 @@ type Summarizer interface {
 }
 
 type SummarizeRequest struct {
-    Previous        string            // 已有的累计摘要正文
-    Messages        []*schema.Message // 本次新增的待总结消息
-    MaxOutputTokens int               // 摘要正文的 Token 上限，不含消息包装
+    Previous     string            // 已有的累计摘要正文
+    Messages     []*schema.Message // 本次新增的待总结消息
+    TargetTokens int               // 摘要正文的目标预算，不含消息包装
+    Retry        bool              // 上一次生成的完整摘要超出预算，需要进一步精简
 }
 ```
+
+在线摘要器用 `llm.Config.MaxOutputTokens` 设置 API 的生成上限。提示词不指定 Token 数，重试时加强精简要求。ContextManager 用主模型的计数器校验整条摘要消息，最多重试一次。
 
 ### 预算与压缩配置
 

@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/wallevex/playground/go/agent-lab/chat"
 	cm "github.com/wallevex/playground/go/agent-lab/contextmanager"
-	"github.com/wallevex/playground/go/agent-lab/internal/chat"
 )
 
 type fakeChat struct {

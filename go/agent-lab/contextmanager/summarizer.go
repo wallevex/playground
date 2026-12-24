@@ -12,9 +12,10 @@ type Summarizer interface {
 	Summarize(ctx context.Context, req SummarizeRequest) (string, error)
 }
 
-// SummarizeRequest 描述要合并的历史和摘要正文的输出上限。
+// SummarizeRequest 描述要合并的历史和主模型侧的摘要目标。
 type SummarizeRequest struct {
-	Previous        string
-	Messages        []*schema.Message
-	MaxOutputTokens int // 只计算正文，主模型的消息包装由 ContextManager 处理。
+	Previous     string
+	Messages     []*schema.Message
+	TargetTokens int  // 摘要正文的目标预算，不含消息包装，与摘要模型的输出上限独立。
+	Retry        bool // 上一次生成的摘要超出预算，需要进一步精简。
 }

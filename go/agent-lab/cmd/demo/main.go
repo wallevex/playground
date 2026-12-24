@@ -14,13 +14,17 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/components/model"
+	"github.com/wallevex/playground/go/agent-lab/chat"
+	"github.com/wallevex/playground/go/agent-lab/cmd/demo/web"
 	cm "github.com/wallevex/playground/go/agent-lab/contextmanager"
 	"github.com/wallevex/playground/go/agent-lab/contextmanager/counters/qwen"
 	"github.com/wallevex/playground/go/agent-lab/contextmanager/stores/mysql"
 	"github.com/wallevex/playground/go/agent-lab/contextmanager/summarizers/llm"
-	"github.com/wallevex/playground/go/agent-lab/internal/chat"
-	"github.com/wallevex/playground/go/agent-lab/internal/web"
 	"github.com/wallevex/playground/go/agent-lab/models"
+)
+
+const (
+	tokenizerJSONDownloadURL = "https://modelscope.cn/models/Qwen/Qwen3.8-Flash-Next/resolve/master/tokenizer.json"
 )
 
 func main() {
@@ -33,7 +37,7 @@ func run(ctx context.Context) error {
 	port := flag.Int("port", 8088, "本机 HTTP 端口")
 	migrate := flag.Bool("migrate", true, "创建缺失的会话表")
 	autoTitle := flag.Bool("auto-title", true, "新会话首轮后生成标题")
-	input := flag.Int("input", 1024, "主模型可用输入 tokens，较长的联网搜索可设为 4096")
+	input := flag.Int("input", 4096, "主模型可用输入 tokens")
 	flag.Parse()
 	if *port < 1 || *port > 65535 || *input < 512 || *input > 128000 {
 		return fmt.Errorf("端口或输入预算超出范围")
@@ -69,15 +73,15 @@ func run(ctx context.Context) error {
 	}
 	counter, err := qwen.New("models/tokenizer.json")
 	if err != nil {
-		return fmt.Errorf("请在 agent-lab 根目录运行并确认分词文件存在: %w", err)
+		return fmt.Errorf("请在 agent-lab 根目录运行并确认分词文件存在: %w 下载地址: %v", err, tokenizerJSONDownloadURL)
 	}
-	summarizer, err := llm.New(llmModel, counter, llm.Config{Model: modelName, MaxInputTokens: 24000})
+	summarizer, err := llm.New(llmModel, counter, llm.Config{Model: modelName, MaxInputTokens: 24000, MaxOutputTokens: 512})
 	if err != nil {
 		return err
 	}
 	budget := cm.BudgetConfig{MaxOutputTokens: 1024, ReservedTokens: 256, CompressionThreshold: .85, TargetRatio: .7}
 	budget.ContextWindow = *input + budget.MaxOutputTokens + budget.ReservedTokens
-	manager, err := cm.New(cm.Config{Budget: budget, AutoSummary: true, SummaryMaxTokens: 128}, store, summarizer, counter)
+	manager, err := cm.New(cm.Config{Budget: budget, AutoSummary: true, SummaryMaxTokens: 512}, store, summarizer, counter)
 	if err != nil {
 		return err
 	}

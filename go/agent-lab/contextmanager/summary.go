@@ -2,10 +2,12 @@ package contextmanager
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/wallevex/playground/go/agent-lab/models/response"
 )
 
 // 使用元数据区分摘要和真实用户问题，避免将旧摘要当成独立对话轮次。
@@ -52,15 +54,17 @@ func (m *ContextManager) summarize(ctx context.Context, previous string, msgs []
 	}
 	// InputBudget 已扣除主模型的输出空间和安全余量。
 	budget := min(m.cfg.SummaryMaxTokens, m.cfg.Budget.InputBudget())
-	limit := budget - overhead.TotalTokens
-	if limit <= 0 {
+	target := budget - overhead.TotalTokens
+	if target <= 0 {
 		return "", fmt.Errorf("%w: no room for summary text", ErrBudgetExceeded)
 	}
 
-	// 两个模型的分词方式可能不同。超限时保留原始资料，收紧正文上限重试一次。
+	// 用主模型的计数器验收。超限时保留原始资料，收紧正文目标重试一次。
+	var used int
+	var candidate string
 	for attempt := 0; attempt < 2; attempt++ {
 		text, err := m.summarizer.Summarize(ctx, SummarizeRequest{
-			Previous: previous, Messages: msgs, MaxOutputTokens: limit,
+			Previous: previous, Messages: msgs, TargetTokens: target, Retry: attempt > 0,
 		})
 		if err != nil {
 			return "", err
@@ -72,13 +76,44 @@ func (m *ContextManager) summarize(ctx context.Context, previous string, msgs []
 		if err != nil {
 			return "", err
 		}
-		if usage.TotalTokens <= budget {
+		used = usage.TotalTokens
+		if used <= budget {
 			return text, nil
 		}
-		if limit == 1 {
-			break
-		}
-		limit = max(1, limit-(usage.TotalTokens-budget))
+		candidate = strings.TrimSpace(text)
+		target = max(1, target-(used-budget))
 	}
-	return "", fmt.Errorf("%w: summary too large", ErrBudgetExceeded)
+	// 重试仍超限时，从末尾逐句删除。只采用重新计数后能放下的完整句子。
+	runes := []rune(candidate)
+	for i := len(runes) - 2; i >= 0; i-- {
+		if !strings.ContainsRune("。！？!?\n", runes[i]) && !(runes[i] == '.' && runes[i+1] == ' ') {
+			continue
+		}
+		prefix := strings.TrimSpace(string(runes[:i+1]))
+		usage, err := measure(prefix)
+		if err != nil {
+			return "", err
+		}
+		if usage.TotalTokens <= budget {
+			return prefix, nil
+		}
+	}
+	return "", &SummaryBudgetError{Used: used, Limit: budget}
 }
+
+// 仅在自动压缩时允许跳过放不下的摘要。其他模型、存储和取消错误仍向上传递。
+func summaryTooLong(err error) bool {
+	var output *response.TextError
+	return errors.Is(err, ErrBudgetExceeded) || (errors.As(err, &output) && output.FinishReason == "length")
+}
+
+// SummaryBudgetError 表示重试后整条摘要消息仍超过主模型的预算。
+type SummaryBudgetError struct {
+	Used, Limit int
+}
+
+func (e *SummaryBudgetError) Error() string {
+	return fmt.Sprintf("重试后历史摘要仍占用 %d tokens，摘要预算为 %d tokens", e.Used, e.Limit)
+}
+
+func (e *SummaryBudgetError) Unwrap() error { return ErrBudgetExceeded }

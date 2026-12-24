@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
-	"strings"
 
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/components/model"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/wallevex/playground/go/agent-lab/agent"
 	cm "github.com/wallevex/playground/go/agent-lab/contextmanager"
+	"github.com/wallevex/playground/go/agent-lab/models/response"
 )
 
 type Service struct {
@@ -61,6 +61,15 @@ func (s *Service) Status(ctx context.Context, sessionID string) (cm.ContextStatu
 	})
 }
 
+// TurnError 标记失败阶段，保留底层错误供调用方用 errors.Is/As 判断。
+type TurnError struct {
+	Stage string
+	Err   error
+}
+
+func (e *TurnError) Error() string { return e.Stage + "失败: " + e.Err.Error() }
+func (e *TurnError) Unwrap() error { return e.Err }
+
 // Ask 只追加本轮原始事件，不回写 Prepare 和 Compact 生成的上下文视图。
 func (s *Service) Ask(ctx context.Context, sessionID, question string, onTool func(schema.ToolCall)) (string, error) {
 	user := schema.UserMessage(question)
@@ -68,7 +77,7 @@ func (s *Service) Ask(ctx context.Context, sessionID, question string, onTool fu
 		SessionID: sessionID, Model: s.modelName, Current: user, Prompts: s.prompts, Tools: s.tools,
 	})
 	if err != nil {
-		return "", fmt.Errorf("准备上下文失败: %w", err)
+		return "", &TurnError{"准备上下文", err}
 	}
 	turnID := rand.Text()
 	records := []cm.Record{{ID: turnID + "-0", TurnID: turnID, Message: user}}
@@ -79,7 +88,7 @@ func (s *Service) Ask(ctx context.Context, sessionID, question string, onTool fu
 			break
 		}
 		if event.Err != nil {
-			return "", event.Err
+			return "", &TurnError{"执行 Agent", event.Err}
 		}
 		if event.Output == nil || event.Output.MessageOutput == nil {
 			continue
@@ -96,17 +105,14 @@ func (s *Service) Ask(ctx context.Context, sessionID, question string, onTool fu
 		records = append(records, cm.Record{ID: fmt.Sprintf("%s-%d", turnID, len(records)), TurnID: turnID, Message: msg})
 	}
 	if err := cm.ValidateTurn(records); err != nil {
-		return "", err
+		return "", &TurnError{"校验本轮消息", err}
 	}
 	last := records[len(records)-1].Message
-	if strings.TrimSpace(last.Content) == "" {
-		return "", fmt.Errorf("模型未返回文本回复")
-	}
-	if meta := last.ResponseMeta; meta != nil && meta.FinishReason != "" && meta.FinishReason != "stop" {
-		return "", fmt.Errorf("回复未完成（%s），本轮未保存", meta.FinishReason)
+	if err := response.ValidateText(last, "回复", s.maxOutput); err != nil {
+		return "", &TurnError{"生成回复", err}
 	}
 	if err := s.store.AppendTurn(ctx, sessionID, turnID, records); err != nil {
-		return "", fmt.Errorf("保存本轮对话失败: %w", err)
+		return "", &TurnError{"保存本轮对话", err}
 	}
 	return last.Content, nil
 }

@@ -20,7 +20,7 @@ type Summarizer struct {
 
 // Summarize 拼接历史并按预算截短，可能丢失尾部事实。
 func (s Summarizer) Summarize(ctx context.Context, req cm.SummarizeRequest) (string, error) {
-	if s.Counter == nil || req.MaxOutputTokens <= 0 {
+	if s.Counter == nil || req.TargetTokens <= 0 {
 		return "", fmt.Errorf("invalid summary configuration")
 	}
 	b, err := json.Marshal(req.Messages)
@@ -46,7 +46,7 @@ func (s Summarizer) Summarize(ctx context.Context, req cm.SummarizeRequest) (str
 	}
 	measure := func(candidate string) (bool, error) {
 		n, err := count(candidate)
-		return n-base <= req.MaxOutputTokens, err
+		return n-base <= req.TargetTokens, err
 	}
 	if ok, err := measure(text); err != nil {
 		return "", err
