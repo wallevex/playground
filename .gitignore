@@ -35,7 +35,7 @@ go.work.sum
 /go/**/out
 /go/**/gen
 /go/test/**/testdata/
-/go/context-manager/models/tokenizer.json
+/go/agent-lab/models/tokenizer.json
 
 ### Environment files
 .env
