@@ -1,3 +1,10 @@
+### Shared binaries and libraries
+*.exe
+*.out
+*.so
+*.dylib
+*.dll
+
 ### C++
 # Object files
 *.o
@@ -7,18 +14,9 @@
 *.gch
 *.pch
 
-# Dynamic libraries
-*.so
-*.dylib
-*.dll
-
 # Static libraries
 *.a
 *.lib
-
-# Executables
-*.exe
-*.out
 
 # Linker output
 *.ilk
@@ -31,24 +29,18 @@
 *.pdb
 
 ### Go
-# Binaries for programs and plugins
-*.exe
 *.exe~
-*.dll
-*.so
-*.dylib
-
-# Test binary, built with `go test -c`
 *.test
-
-# Output of the go coverage tool
-*.out
-
-# Go workspace file
 go.work.sum
+/go/**/out
+/go/**/gen
+/go/test/**/testdata/
+/go/context-manager/models/tokenizer.json
 
-# env file
+### Environment files
 .env
+.env.local
+.env.*.local
 
 ### Node
 # Dependencies
@@ -80,11 +72,6 @@ build/Release
 out/
 .nuxt
 
-# dotenv environment variable files
-.env
-.env.local
-.env.*.local
-
 # npm cache directory
 .npm
 *.tgz
@@ -95,28 +82,82 @@ out/
 .yarn/install-state.gz
 .pnp.*
 
+### Vue
+# Logs and build output
+/vue/**/logs
+/vue/**/npm-debug.log*
+/vue/**/yarn-debug.log*
+/vue/**/yarn-error.log*
+/vue/**/pnpm-debug.log*
+/vue/**/lerna-debug.log*
+/vue/**/node_modules
+/vue/**/.tool-cache/
+/vue/**/dist
+/vue/**/dist-ssr
+/vue/**/coverage
+/vue/**/*.local
+/vue/**/.eslintcache
+/vue/**/*.timestamp-*-*.mjs
+
+# Editor and OS files
+/vue/**/.DS_Store
+/vue/.vscode/*
+!/vue/.vscode/extensions.json
+/vue/**/.idea
+/vue/**/*.suo
+/vue/**/*.ntvs*
+/vue/**/*.njsproj
+/vue/**/*.sln
+/vue/**/*.sw?
+
+# Cypress and Vitest
+/vue/cypress/videos/
+/vue/cypress/screenshots/
+/vue/**/__screenshots__/
+
 ### Python
 # Byte-compiled files
 __pycache__/
 *.py[cod]
 *$py.class
 
-# C extensions
-*.so
-
 # Distribution / packaging
 build/
-dist/
 *.egg-info/
 *.egg
+/python/**/.Python
+/python/**/develop-eggs/
+/python/**/downloads/
+/python/**/eggs/
+/python/**/.eggs/
+/python/**/lib/
+/python/**/lib64/
+/python/**/parts/
+/python/**/sdist/
+/python/**/var/
+/python/**/wheels/
+/python/share/python-wheels/
+/python/**/.installed.cfg
+/python/**/MANIFEST
+/python/**/*.manifest
+/python/**/*.spec
+/python/**/pip-log.txt
+/python/**/pip-delete-this-directory.txt
+/python/**/.pybuilder/
+/python/**/target/
+/python/**/cython_debug/
 
-# dotenv environment variable files
-.env
-
-# Virtual environments
+# Virtual environments and PDM
 .venv
 env/
 venv/
+/python/**/ENV/
+/python/**/env.bak/
+/python/**/venv.bak/
+/python/**/.pdm.toml
+/python/**/.pdm-python
+/python/**/.pdm-build/
+/python/**/__pypackages__/
 
 # Unit test / coverage reports
 htmlcov/
@@ -125,15 +166,47 @@ htmlcov/
 .coverage
 .coverage.*
 .pytest_cache/
+/python/**/nosetests.xml
+/python/**/coverage.xml
+/python/**/*.cover
+/python/**/*.py,cover
+/python/**/.hypothesis/
+/python/**/cover/
 
 # Type checkers
 .mypy_cache/
+/python/**/.dmypy.json
+/python/**/dmypy.json
+/python/**/.pyre/
+/python/**/.pytype/
 
-# Jupyter Notebook
+# Jupyter, IPython and SageMath
 .ipynb_checkpoints
+/python/**/profile_default/
+/python/**/ipython_config.py
+/python/**/*.sage.py
 
-# pyenv
-# .python-version
+# Django, Flask, Scrapy and Celery
+/python/**/local_settings.py
+/python/**/db.sqlite3
+/python/**/db.sqlite3-journal
+/python/**/instance/
+/python/**/.webassets-cache
+/python/**/.scrapy
+/python/**/celerybeat-schedule
+
+# Documentation and translations
+/python/docs/_build/
+/python/site
+/python/**/*.mo
+/python/**/*.pot
+
+# IDE files and generated code
+/python/**/.spyderproject
+/python/**/.spyproject
+/python/**/.ropeproject
+/python/**/out
+/python/**/gen
 
 ### Windows
 # Windows thumbnail cache files
@@ -159,5 +232,25 @@ cmake-build-*/
 *.iws
 *.iml
 
-# IntelliJ build output
-out/
+# C++, Go and Python IDE plugins
+/cpp/**/.idea
+/cpp/**/.idea_modules/
+/cpp/**/atlassian-ide-plugin.xml
+/cpp/**/com_crashlytics_export_strings.xml
+/cpp/**/crashlytics.properties
+/cpp/**/crashlytics-build.properties
+/cpp/**/fabric.properties
+/go/**/.idea
+/go/**/.idea_modules/
+/go/**/atlassian-ide-plugin.xml
+/go/**/com_crashlytics_export_strings.xml
+/go/**/crashlytics.properties
+/go/**/crashlytics-build.properties
+/go/**/fabric.properties
+/python/**/.idea
+/python/**/.idea_modules/
+/python/**/atlassian-ide-plugin.xml
+/python/**/com_crashlytics_export_strings.xml
+/python/**/crashlytics.properties
+/python/**/crashlytics-build.properties
+/python/**/fabric.properties

@@ -13,9 +13,9 @@
 - **Tool Call**：LLM发出的工具调用及参数
 - **Tool Result**：工具返回的结果数据
 
-Tool call 和 Tool Result是怎么产生的：
+Tool Call 和 Tool Result是怎么产生的：
 
-<img src="context-manager-design.assets/image-20261218110239653.png" alt="image-20261218110239653" style="zoom: 80%;" />
+<img src="images/tool-call-flowchart.png" alt="image-20261218110239653" style="zoom: 80%;" />
 
 ## Context Token计算方式
 
