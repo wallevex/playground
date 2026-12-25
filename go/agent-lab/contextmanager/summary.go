@@ -66,6 +66,17 @@ func (m *ContextManager) summarize(ctx context.Context, previous string, msgs []
 		text, err := m.summarizer.Summarize(ctx, SummarizeRequest{
 			Previous: previous, Messages: msgs, TargetTokens: target, Retry: attempt > 0,
 		})
+		// 模型触顶时没有完整正文可验收。首次触顶仍走精简重试；
+		// 若第二次触顶，只从第一次完整生成的候选中按句裁剪。
+		if summaryTruncated(err) {
+			if attempt == 0 {
+				target = max(1, target/2)
+				continue
+			}
+			if candidate != "" {
+				break
+			}
+		}
 		if err != nil {
 			return "", err
 		}
@@ -103,8 +114,12 @@ func (m *ContextManager) summarize(ctx context.Context, previous string, msgs []
 
 // 仅在自动压缩时允许跳过放不下的摘要。其他模型、存储和取消错误仍向上传递。
 func summaryTooLong(err error) bool {
+	return errors.Is(err, ErrBudgetExceeded) || summaryTruncated(err)
+}
+
+func summaryTruncated(err error) bool {
 	var output *response.TextError
-	return errors.Is(err, ErrBudgetExceeded) || (errors.As(err, &output) && output.FinishReason == "length")
+	return errors.As(err, &output) && output.FinishReason == "length"
 }
 
 // SummaryBudgetError 表示重试后整条摘要消息仍超过主模型的预算。

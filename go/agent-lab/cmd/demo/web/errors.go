@@ -74,6 +74,8 @@ func publicError(err error) string {
 	switch {
 	case errors.Is(err, chat.ErrIncompleteMarkdown):
 		return "模型重试后仍未写完表格或链接。请减少单次请求的条目数。"
+	case errors.Is(err, chat.ErrIncompleteReply):
+		return "模型重试后仍未写完回复，本轮未保存。请缩小问题范围后重试。"
 	case errors.Is(err, chat.ErrUnverifiedSearch):
 		return "模型重试后仍无法提供与搜索记录一致的来源，本轮未保存。"
 	case errors.Is(err, chat.ErrPendingQuery):
@@ -83,6 +85,9 @@ func publicError(err error) string {
 		case "":
 			return output.Purpose + "未返回有效文本，请检查模型响应格式。"
 		case "length":
+			if output.Purpose == "回复" {
+				return fmt.Sprintf("重试后回复仍被截断（finish_reason=length，输出上限 %d tokens）。本轮未保存，请减少单次提问的条目数或调大 -output。", output.MaxTokens)
+			}
 			return fmt.Sprintf("%s被截断（finish_reason=length，输出上限 %d tokens）。", output.Purpose, output.MaxTokens)
 		case "content_filter":
 			return output.Purpose + "被内容过滤（finish_reason=content_filter）。"

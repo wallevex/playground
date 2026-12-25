@@ -38,9 +38,13 @@ func run(ctx context.Context) error {
 	migrate := flag.Bool("migrate", true, "创建缺失的会话表")
 	autoTitle := flag.Bool("auto-title", true, "新会话首轮后生成标题")
 	input := flag.Int("input", 4096, "主模型可用输入 tokens")
+	output := flag.Int("output", 4096, "主模型单次输出上限 tokens")
 	flag.Parse()
 	if *port < 1 || *port > 65535 || *input < 512 || *input > 128000 {
 		return fmt.Errorf("端口或输入预算超出范围")
+	}
+	if *output <= 0 {
+		return fmt.Errorf("输出上限必须大于 0")
 	}
 	if err := loadLocalEnv(); err != nil {
 		return err
@@ -75,13 +79,14 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("请在 agent-lab 根目录运行并确认分词文件存在: %w 下载地址: %v", err, tokenizerJSONDownloadURL)
 	}
-	summarizer, err := llm.New(llmModel, counter, llm.Config{Model: modelName, MaxInputTokens: 24000, MaxOutputTokens: 512})
+	// 给摘要模型留出写完句子的空间，入库前仍按主模型的 512 tokens 预算验收。
+	summarizer, err := llm.New(llmModel, counter, llm.Config{Model: modelName, MaxInputTokens: 24000, MaxOutputTokens: 1024})
 	if err != nil {
 		return err
 	}
-	budget := cm.BudgetConfig{MaxOutputTokens: 1024, ReservedTokens: 256, CompressionThreshold: .85, TargetRatio: .7}
+	budget := cm.BudgetConfig{MaxOutputTokens: *output, ReservedTokens: 256, CompressionThreshold: .85, TargetRatio: .7}
 	budget.ContextWindow = *input + budget.MaxOutputTokens + budget.ReservedTokens
-	manager, err := cm.New(cm.Config{Budget: budget, AutoSummary: true, SummaryMaxTokens: 512}, store, summarizer, counter)
+	manager, err := cm.New(cm.Config{Budget: budget, AutoSummary: true, SummaryMaxTokens: 512}, chat.ModelHistory(store), summarizer, counter)
 	if err != nil {
 		return err
 	}

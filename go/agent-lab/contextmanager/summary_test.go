@@ -54,6 +54,34 @@ func TestPrepareTrimsOversizedSummaryAtSentenceBoundary(t *testing.T) {
 	}
 }
 
+func TestPrepareRecoversFromTruncatedSummary(t *testing.T) {
+	store := fixture()
+	store.s = &Summary{Text: "旧摘要", Revision: 1, CoveredThroughSeq: 2, CoveredThroughID: "a1"}
+	calls := 0
+	s := summarizeFunc(func(_ context.Context, req SummarizeRequest) (string, error) {
+		calls++
+		if req.Previous != "旧摘要" || len(req.Messages) == 0 || req.Retry != (calls == 2) {
+			t.Fatalf("bad attempt %d: %+v", calls, req)
+		}
+		if !req.Retry {
+			return "", &response.TextError{FinishReason: "length"}
+		}
+		return "更新后的摘要。", nil
+	})
+	m, err := New(cfg(), store, s, unitCounter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.Prepare(t.Context(), request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || store.saves != 1 || store.s.Revision != 2 || store.s.CoveredThroughSeq <= 2 ||
+		store.s.Text != "更新后的摘要。" || !m.fits(got.Usage) || len(store.rs) != 12 {
+		t.Fatalf("attempts=%d summary=%+v result=%+v", calls, store.s, got)
+	}
+}
+
 func TestAutomaticCompressionSkipsUnusableSummary(t *testing.T) {
 	for _, cause := range []error{nil, &response.TextError{FinishReason: "length"}, ErrBudgetExceeded} {
 		store := fixture()

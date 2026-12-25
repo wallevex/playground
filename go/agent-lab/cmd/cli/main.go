@@ -100,7 +100,7 @@ func run(ctx context.Context, id string, list, autoTitle, migrate bool) error {
 	if err != nil {
 		return err
 	}
-	manager, err := cm.New(managerConfig, store, summarizer, counter)
+	manager, err := cm.New(managerConfig, chat.ModelHistory(store), summarizer, counter)
 	if err != nil {
 		return err
 	}

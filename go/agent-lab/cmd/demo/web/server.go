@@ -125,6 +125,7 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows := []message{}
+	var lastUsage map[string]int
 	if session.LastSeq > 0 {
 		records, err := s.history.LoadMessages(ctx, id, cm.HistoryQuery{ThroughSeq: session.LastSeq})
 		if err != nil {
@@ -133,6 +134,10 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, record := range records {
 			m := record.Message
+			if record.Seq == session.LastSeq && m.Role == schema.Assistant && m.ResponseMeta != nil && m.ResponseMeta.Usage != nil {
+				u := m.ResponseMeta.Usage
+				lastUsage = map[string]int{"input": u.PromptTokens, "output": u.CompletionTokens}
+			}
 			row := message{Seq: record.Seq, Role: string(m.Role), Content: m.Content, Calls: m.ToolCalls, ToolID: m.ToolCallID}
 			if m.Role == schema.Tool {
 				row.ResultRef = cm.ToolResultRef(m)
@@ -146,6 +151,9 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	payload := map[string]any{"session": session, "messages": rows, "model": s.modelName, "summary": summary}
+	if lastUsage != nil {
+		payload["lastUsage"] = lastUsage
+	}
 	status, err := s.chat.Status(ctx, id)
 	if err == nil {
 		payload["status"] = status

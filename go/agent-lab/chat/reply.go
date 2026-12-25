@@ -3,6 +3,7 @@ package chat
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"regexp"
 	"strings"
@@ -10,11 +11,13 @@ import (
 	"github.com/cloudwego/eino-ext/libs/acl/openai"
 	"github.com/cloudwego/eino/schema"
 	cm "github.com/wallevex/playground/go/agent-lab/contextmanager"
+	"github.com/wallevex/playground/go/agent-lab/models/response"
 	"github.com/wallevex/playground/go/agent-lab/tools/search"
 )
 
 var (
 	ErrIncompleteMarkdown = errors.New("回复中的表格或链接未写完")
+	ErrIncompleteReply    = errors.New("回复未写完")
 	ErrUnverifiedSearch   = errors.New("检索声明或来源链接与工具记录不符")
 	ErrPendingQuery       = errors.New("最终回复只有查询进度，缺少结果")
 
@@ -28,6 +31,7 @@ var (
 		`(查询|查一下|查一查|查查|查找|查|调取|搜索|检索|搜一下|获取)`)
 	queryOutcome = regexp.MustCompile(`^(了|到|不|过|的|结果|失败|成功|完成|需要)|[：:？?]|[0-9] *分`)
 	waitPhrase   = regexp.MustCompile(`^(请[您你]?)?(稍等|稍候|耐心等待)(一下|片刻|一会儿?)?[哦哈呀吧]?$`)
+	shortLookup  = regexp.MustCompile(`^我?已(经)?(查到|查询到|搜到|检索到)了?[\p{Han}]?$`)
 )
 
 // 只检查最终文本。即使已调用工具，也需要用结果完成回答。
@@ -54,6 +58,20 @@ func onlyQueryProgress(text string) bool {
 	return pending
 }
 
+// stop 也可能停在段落之间或话术中间。允许无句号的列表、链接和简短答案。
+func unfinishedEnding(text string) bool {
+	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
+	if text == omittedReply || shortLookup.MatchString(text) {
+		return true
+	}
+	if strings.HasSuffix(text, "\n\n---") || strings.HasSuffix(text, "\n\n***") {
+		return true
+	}
+	// 中文引语可以跨行。只检查最后一处引号，忽略成对的引语和代码示例。
+	return strings.LastIndex(text, "“") > strings.LastIndex(text, "”") &&
+		!strings.Contains(text, "`")
+}
+
 // 只检查回复末尾。finish_reason=stop 也可能只返回表头或半行数据。
 func incompleteMarkdown(text string) bool {
 	lines := strings.Split(strings.TrimSpace(text), "\n")
@@ -73,7 +91,9 @@ func incompleteMarkdown(text string) bool {
 		start--
 	}
 	if start == len(lines)-1 {
-		return columns(last) >= 2 && strings.HasSuffix(last, "|")
+		// 单列表头也可能是截断点，例如标题之后只生成了「| 科目 |」。
+		return strings.HasSuffix(last, "|") && (columns(last) >= 2 ||
+			(start > 0 && strings.TrimSpace(lines[start-1]) == "" && strings.Trim(last, "| \t") != ""))
 	}
 	separator := strings.Trim(lines[start+1], " |:-\t\r") == "" && strings.Contains(lines[start+1], "-")
 	return separator && (start+2 == len(lines) || columns(last) < columns(lines[start]))
@@ -97,10 +117,24 @@ func addSources(links map[string]bool, calls map[string]bool, msg *schema.Messag
 	return true
 }
 
-func checkReply(prepared []*schema.Message, records []cm.Record) error {
-	text := records[len(records)-1].Message.Content
+// 新回复和历史回复使用相同的完整性检查。来源校验另需本轮工具记录。
+func checkCompleteness(text string) error {
 	if onlyQueryProgress(text) {
 		return ErrPendingQuery
+	}
+	if incompleteMarkdown(text) {
+		return ErrIncompleteMarkdown
+	}
+	if unfinishedEnding(text) {
+		return ErrIncompleteReply
+	}
+	return nil
+}
+
+func checkReply(prepared []*schema.Message, records []cm.Record) error {
+	text := records[len(records)-1].Message.Content
+	if err := checkCompleteness(text); err != nil {
+		return err
 	}
 	links := make(map[string]bool)
 	calls := make(map[string]bool)
@@ -112,9 +146,6 @@ func checkReply(prepared []*schema.Message, records []cm.Record) error {
 	}
 	if !searched && searchClaim.MatchString(text) {
 		return ErrUnverifiedSearch
-	}
-	if incompleteMarkdown(text) {
-		return ErrIncompleteMarkdown
 	}
 	question := records[0].Message.Content
 	if searched || searchRequest.MatchString(question) {
@@ -135,14 +166,23 @@ func checkReply(prepared []*schema.Message, records []cm.Record) error {
 	return nil
 }
 
+// 只有可通过改写恢复的错误才重试。过滤、未标记截断的空回复等直接返回原错误。
 func retryHint(issue error) string {
-	if issue == ErrPendingQuery {
+	switch issue {
+	case ErrPendingQuery:
 		return "上次只回复了查询进度。有对应结果就直接回答，否则查成绩请调用 get_learning_report，查公开资料请调用 web_search。缺姓名先追问，无法查询就说明原因。"
-	}
-	if issue == ErrUnverifiedSearch {
+	case ErrUnverifiedSearch:
 		return "上次回复缺乏检索依据。需要新来源请调用 web_search，只引用已有结果或用户给出的链接。用简短列表完整回答，不要用表格。"
+	case ErrIncompleteMarkdown:
+		return "上次表格或链接没有写完。请复用已有结果，改用简短编号列表重新完整回答，写完每条链接。"
+	case ErrIncompleteReply:
+		return "上次回答未写完。请根据当前问题和已有工具结果重新给出完整结论，必要时调用工具。写完引语并闭合引号，不要用分隔线结尾。"
 	}
-	return "上次表格或链接没有写完。请复用已有结果，改用简短编号列表重新完整回答，写完每条链接。"
+	var output *response.TextError
+	if errors.As(issue, &output) && output.FinishReason == "length" {
+		return fmt.Sprintf("上次回复超出输出上限。复用已有工具结果，尽量在 %d tokens 内重新完整回答。先给结论，保留关键数据和必要来源，省略重复说明和长表格。", max(1, output.MaxTokens/2))
+	}
+	return ""
 }
 
 func logRejectedReply(msg *schema.Message, issue error, attempt int) {

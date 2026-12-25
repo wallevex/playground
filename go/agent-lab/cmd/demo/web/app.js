@@ -189,7 +189,7 @@ async function refreshList() {
   sessionList();
 }
 
-function renderUsage(status) {
+function renderUsage(status, lastUsage) {
   const box = $("usage");
   box.replaceChildren();
   if (!status) {
@@ -234,7 +234,9 @@ function renderUsage(status) {
     el(
       "p",
       "explain",
-      "压缩目标 " + pct(target) + " · 触发线 " + pct(threshold) + "。下一轮会连同新问题一起检查。",
+      used > limit
+        ? "已超过输入预算 " + fmt(used - limit) + " tokens。此处包含刚生成的回复，下一轮发送前会先压缩历史。"
+        : "压缩目标 " + pct(target) + " · 触发线 " + pct(threshold) + "。下一轮会连同新问题一起检查。",
     ),
   );
   for (const [name, n] of [
@@ -245,6 +247,10 @@ function renderUsage(status) {
     const row = el("div", "row metric" + (name === "消息与提示词" ? " first" : ""), name);
     row.append(el("b", "", fmt(n)));
     box.append(row);
+  }
+  if (lastUsage) {
+    box.append(el("p", "explain",
+      "上次生成最终回复时，模型实际输入 " + fmt(lastUsage.input) + "，输出 " + fmt(lastUsage.output) + " tokens。"));
   }
 }
 const toolLabel = (name) => ({ get_learning_report: "查询学习报告", web_search: "联网搜索" })[name] || name;
@@ -337,7 +343,7 @@ function assistant() {
 function bottom() {
   $("scroll").scrollTop = $("scroll").scrollHeight;
 }
-function render({ session, messages, status, summary, model }) {
+function render({ session, messages, status, summary, model, lastUsage }) {
   current = session;
   $("title").textContent = session?.Title || "新对话";
   $("sessionID").textContent = session?.ID || "暂无会话";
@@ -365,7 +371,7 @@ function render({ session, messages, status, summary, model }) {
   if (!count) $("tools").append(el("div", "empty", "本次会话还没有调用工具。"));
   $("hint").textContent = "已完成 " + turn + " 轮对话";
   $("hint").prepend(icon("bolt"));
-  renderUsage(status);
+  renderUsage(status, lastUsage);
   $("revision").textContent = summary ? "第 " + summary.Revision + " 版" : "";
   $("summary").replaceChildren(
     summary ? el("p", "", summary.Text) : el("div", "empty", "首次压缩后，累积摘要会显示在这里。"),

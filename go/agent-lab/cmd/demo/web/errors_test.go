@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,17 +33,21 @@ func (emptyHistory) LoadHistory(context.Context, string) (*cm.Summary, []cm.Reco
 func TestModelFailureStream(t *testing.T) {
 	t.Setenv("DASHSCOPE_API_KEY", "test-secret")
 	for _, tc := range []struct {
-		name   string
-		status int
-		body   string
-		want   []string
+		name      string
+		status    int
+		body      string
+		wantCalls int32
+		want      []string
 	}{
-		{"rate limit", 429, `{"error":{"code":"Throttling.RateQuota","message":"rate limited test-secret 我的提问"}}`, []string{"HTTP 429", "Throttling.RateQuota", "执行 Agent"}},
-		{"invalid upstream body", 502, "private upstream body", []string{"HTTP 502"}},
-		{"empty truncated answer", 200, `{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":""}}]}`, []string{"生成回复", "finish_reason=length", "512 tokens"}},
+		{"rate limit", 429, `{"error":{"code":"Throttling.RateQuota","message":"rate limited test-secret 我的提问"}}`, 1, []string{"HTTP 429", "Throttling.RateQuota", "执行 Agent"}},
+		{"invalid upstream body", 502, "private upstream body", 1, []string{"HTTP 502"}},
+		{"empty truncated answer", 200, `{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":""}}]}`, 2, []string{"生成回复", "finish_reason=length", "512 tokens", "本轮未保存"}},
+		{"filtered", 200, `{"choices":[{"finish_reason":"content_filter","message":{"role":"assistant","content":"partial"}}]}`, 1, []string{"生成回复", "content_filter"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(tc.status)
 				fmt.Fprint(w, tc.body)
@@ -70,6 +75,9 @@ func TestModelFailureStream(t *testing.T) {
 			req.Header.Set("Content-Type", "application/json")
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, req)
+			if got := calls.Load(); got != tc.wantCalls {
+				t.Fatalf("model calls=%d, want %d", got, tc.wantCalls)
+			}
 			dec := json.NewDecoder(w.Body)
 			var event struct{ Type, Text string }
 			for _, kind := range []string{"start", "error"} {
@@ -102,6 +110,7 @@ func TestTurnErrorDetails(t *testing.T) {
 	}{
 		{&response.TextError{Purpose: "历史摘要", FinishReason: "length", MaxTokens: 103}, "历史摘要被截断"},
 		{chat.ErrIncompleteMarkdown, "表格或链接"},
+		{chat.ErrIncompleteReply, "仍未写完回复"},
 		{chat.ErrUnverifiedSearch, "搜索记录"},
 		{chat.ErrPendingQuery, "查询已停止"},
 		{&cm.SummaryBudgetError{Used: 173, Limit: 128}, "173 tokens，摘要预算为 128 tokens"},

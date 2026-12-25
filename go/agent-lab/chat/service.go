@@ -110,21 +110,27 @@ func (s *Service) Ask(ctx context.Context, sessionID, question string, onTool fu
 			return "", &TurnError{"校验本轮消息", err}
 		}
 		last := records[len(records)-1].Message
-		if err := response.ValidateText(last, "回复", s.maxOutput); err != nil {
-			return "", &TurnError{"生成回复", err}
+		issue := response.ValidateText(last, "回复", s.maxOutput)
+		stage := "生成回复"
+		if issue == nil {
+			issue = checkReply(prepared.Context.Messages, records)
+			stage = "校验回复"
 		}
-		issue := checkReply(prepared.Context.Messages, records)
 		if issue == nil {
 			break
 		}
+		hint := retryHint(issue)
+		if hint == "" {
+			return "", &TurnError{stage, issue}
+		}
 		logRejectedReply(last, issue, attempt)
 		if attempt != 0 {
-			return "", &TurnError{"校验回复", issue}
+			return "", &TurnError{stage, issue}
 		}
 		// 丢弃未通过校验的草稿，保留本轮已执行的调用与结果。纠正提示不写入历史。
 		records = records[:len(records)-1]
 		input = append([]*schema.Message(nil), prepared.Context.Messages...)
-		input[0] = schema.SystemMessage(input[0].Content + "\n" + retryHint(issue))
+		input[0] = schema.SystemMessage(input[0].Content + "\n" + hint)
 		for _, r := range records[1:] {
 			input = append(input, r.Message)
 		}

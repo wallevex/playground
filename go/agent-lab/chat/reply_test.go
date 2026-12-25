@@ -15,6 +15,27 @@ import (
 	"github.com/wallevex/playground/go/agent-lab/models"
 )
 
+func TestUnfinishedEnding(t *testing.T) {
+	for text, want := range map[string]bool{
+		"已查到小": true,
+		"已查到小明的成绩，数学 98 分。":              false,
+		"两人可以轮流使用手机。":                    false,
+		"老师可以问他：“你圈出了哪些关键词？”":            false,
+		"先听他说完。\n\n---\n":                true,
+		"建议先沟通。\r\n\r\n***":              true,
+		"> “我理解你的感受。\n> \n> 我们把游戏当成通关奖励": true,
+		"> “我理解你的感受。\n> 我们一起商量好吗？”":      false,
+		"一句话标题\n---":                     false,
+		"第一步\n\n---\n\n第二步":              false,
+		"数学 98 分":                        false,
+		"符号示例 `“`":                       false,
+	} {
+		if got := unfinishedEnding(text); got != want {
+			t.Errorf("%q: got %v, want %v", text, got, want)
+		}
+	}
+}
+
 func TestMarkdownEnding(t *testing.T) {
 	const table = "| 序号 | 标题 | 主题 |\n|---|---|---|\n"
 	for text, want := range map[string]bool{
@@ -163,12 +184,20 @@ func TestRetryPendingReport(t *testing.T) {
 
 func TestRetryBrokenReplyWithoutReplayingTool(t *testing.T) {
 	for _, tc := range []struct {
+		finish  string
 		draft   string
 		wantErr error
 	}{
-		{"正在查询，请稍等。", nil},
-		{"| 科目 | 成绩 |", nil},
-		{"| 科目 | 成绩 |", ErrIncompleteMarkdown},
+		{"length", "朵朵的数学成绩为", nil},
+		{"length", "", nil},
+		{"stop", "已查到小", nil},
+		{"stop", "成绩概览\\n\\n| 科目 |", nil},
+		{"stop", "建议先沟通。\\n\\n---", nil},
+		{"stop", "> “我们把游戏当成通关奖励", nil},
+		{"stop", "> “我们把游戏当成通关奖励", ErrIncompleteReply},
+		{"stop", "正在查询，请稍等。", nil},
+		{"stop", "| 科目 | 成绩 |", nil},
+		{"stop", "| 科目 | 成绩 |", ErrIncompleteMarkdown},
 	} {
 		calls := 0
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -189,10 +218,13 @@ func TestRetryBrokenReplyWithoutReplayingTool(t *testing.T) {
 				t.Error("lost tool result or included rejected draft")
 			}
 			if calls == 3 && tc.wantErr == nil {
+				if tc.finish == "length" && !strings.Contains(req.Messages[0].Content, "256 tokens") {
+					t.Error("expected a shorter target on retry")
+				}
 				w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"数学 78 分"}}]}`))
 				return
 			}
-			w.Write([]byte(`{"id":"demo-id","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"` + tc.draft + `"}}]}`))
+			w.Write([]byte(`{"id":"demo-id","choices":[{"finish_reason":"` + tc.finish + `","message":{"role":"assistant","content":"` + tc.draft + `"}}]}`))
 		}))
 		t.Cleanup(server.Close)
 		svc, h := newReplyService(t, server.URL)

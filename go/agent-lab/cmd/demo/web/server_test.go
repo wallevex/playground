@@ -81,15 +81,16 @@ func TestSessionRoundTrip(t *testing.T) {
 		return w
 	}
 	type snapshot struct {
-		Session  chat.Session
-		Messages []message
-		Status   cm.ContextStatus
+		Session   chat.Session
+		Messages  []message
+		Status    cm.ContextStatus
+		LastUsage map[string]int
 	}
 	var a, b snapshot
 	get("/api/session", &a)
 	get("/api/session", &b)
 	id := a.Session.ID
-	if id == "" || id == b.Session.ID || len(f.rows) != 0 {
+	if id == "" || id == b.Session.ID || len(f.rows) != 0 || a.LastUsage != nil {
 		t.Fatal("opening a new session must not write history")
 	}
 	f.onAsk = func() {
@@ -120,7 +121,11 @@ func TestSessionRoundTrip(t *testing.T) {
 	if len(items) != 1 || items[0].Title != "成绩" || items[0].LastSeq != 8 {
 		t.Fatalf("list: %+v", items)
 	}
+	f.rows[id][7].Message.ResponseMeta = &schema.ResponseMeta{Usage: &schema.TokenUsage{PromptTokens: 2687, CompletionTokens: 174}}
 	get("/api/session?id="+id, &a)
+	if a.LastUsage["input"] != 2687 || a.LastUsage["output"] != 174 {
+		t.Fatalf("missing last model usage: %v", a.LastUsage)
+	}
 	if len(a.Messages) != 8 || a.Messages[2].ToolID != "call" || a.Messages[4].Content != "再问" || a.Status.Usage.TotalTokens != 108 {
 		t.Fatalf("history: %+v", a)
 	}
