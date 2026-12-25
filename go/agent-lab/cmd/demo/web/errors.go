@@ -72,6 +72,12 @@ func publicError(err error) string {
 	var output *response.TextError
 	var summaryBudget *cm.SummaryBudgetError
 	switch {
+	case errors.Is(err, chat.ErrIncompleteMarkdown):
+		return "模型重试后仍未写完表格或链接。请减少单次请求的条目数。"
+	case errors.Is(err, chat.ErrUnverifiedSearch):
+		return "模型重试后仍无法提供与搜索记录一致的来源，本轮未保存。"
+	case errors.Is(err, chat.ErrPendingQuery):
+		return "模型重试后仍只回复了查询进度，查询已停止，本轮未保存。请重新提问。"
 	case errors.As(err, &output):
 		switch output.FinishReason {
 		case "":

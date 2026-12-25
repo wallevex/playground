@@ -101,6 +101,9 @@ func TestTurnErrorDetails(t *testing.T) {
 		want string
 	}{
 		{&response.TextError{Purpose: "历史摘要", FinishReason: "length", MaxTokens: 103}, "历史摘要被截断"},
+		{chat.ErrIncompleteMarkdown, "表格或链接"},
+		{chat.ErrUnverifiedSearch, "搜索记录"},
+		{chat.ErrPendingQuery, "查询已停止"},
 		{&cm.SummaryBudgetError{Used: 173, Limit: 128}, "173 tokens，摘要预算为 128 tokens"},
 		{&mysql.MySQLError{Number: 1146, Message: "private"}, "MySQL 错误 1146"},
 		{fmt.Errorf("wrapped: %w", context.DeadlineExceeded), "超时"},

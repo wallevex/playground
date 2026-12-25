@@ -54,16 +54,20 @@ sequenceDiagram
         A->>M: Compact
         M->>C: 统计当前输入
         opt 用量超过 85%
-            M->>M: 优先截短过长的旧工具文本
+            M->>M: 优先精简已消费的工具结果
             M->>C: 重新计数
             opt 仍超过 85% 且有可压缩的历史
                 M->>S: Summarize 生成临时摘要
                 S-->>M: 返回摘要，不写入 Store
                 M->>C: 复核用量
             end
-            opt 仍超出输入预算且有新工具结果
-                M->>M: 尝试截短最新工具文本
-                M->>C: 重新计数
+            opt 仍超出输入预算
+                M->>M: 移除历史摘要，必要时精简最新工具结果
+                M->>C: 每次改写后复核用量
+            end
+            opt 预览仍放不下
+                M->>M: 从旧到新将工具结果替换为原文引用
+                M->>C: 每次替换后重新计数
             end
         end
         break 仍超出输入预算
@@ -74,7 +78,7 @@ sequenceDiagram
 
 ```
 
-本轮成功结束后，业务层调用 `Store.AppendTurn` 保存本轮原始消息。`Compact` 生成的临时摘要和截短后的工具结果不会覆盖原文。
+本轮成功结束后，业务层调用 `Store.AppendTurn` 保存本轮原始消息。临时摘要、工具预览和引用都不会覆盖原文。
 
 ### 代码架构
 
@@ -164,13 +168,19 @@ u.TotalTokens = u.MessageTokens + u.ToolTokens
 | Externalization     | 保留必要片段和可读取引用       | 大文件、大列表、长日志   |
 | Deduplication       | 减少没有额外信息价值的重复内容 | 工具结果、重复证据       |
 
+### 工具结果的三级处理
+
+[Compact](../contextmanager/compact.go) 在模型调用前检查输入预算。[工具结果处理逻辑](../contextmanager/toolresult.go) 只改写消息副本的内容，保留工具调用与结果的对应关系。
+
+| 级别 | 模型看到的内容 |
+| --- | --- |
+| 原文保留 | 预算充足时保留完整结果。优先保留刚返回的工具结果。 |
+| 结构化精简 | JSON 预览标记 `truncated: true`，每个数组最多保留前 2 项，普通字符串最多保留前 160 个字符，HTTP(S) 链接保留完整。纯文本按字符截短。 |
+| 外置存储 | 仍超预算时只传 `result_ref` 和 `omitted: true`。原文随成功轮次保存在 `cm_messages`，可在 Demo 的「查看结果」中按引用核对。 |
+
 ### 策略执行时机
 
-压缩策略的执行时机可以在**工具返回时**和**每次调用LLM前**。
-
-**工具返回结果时**，可以根据结果类型和大小，在必要时外置、限量或者截断。
-
-**每次调用LLM前**，判断一下Context大小是否超出输入预算InputBudget，超过则执行压缩。
+每轮开始时执行 `Prepare`，每次调用模型前执行 `Compact`。两者按相同的输入预算和阈值判断是否需要压缩。
 
 压缩判断公式如下：
 $$
@@ -280,7 +290,8 @@ type CompactResult struct {
     Messages           []*schema.Message // 处理后的消息列表
     Usage              TokenUsage        // 处理后的输入 Token 用量
     RemovedMessages    int               // 合并到临时摘要的历史消息条数
-    ToolResultsReduced int               // 截短的工具结果条数
+    ToolResultsReduced int               // 本次精简或外置的工具结果数
+    ToolOriginals      map[string]string `json:"-"` // 首次改写时按引用保留的原文
 }
 
 type ContextStatus struct {

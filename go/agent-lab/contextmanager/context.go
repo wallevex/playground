@@ -47,7 +47,8 @@ type CompactResult struct {
 	Messages           []*schema.Message // 可写回 Agent State，未改动的消息与输入共享，按只读使用。
 	Usage              TokenUsage        // 改写后的输入用量。
 	RemovedMessages    int               // 本次移出的历史原文条数。
-	ToolResultsReduced int               // 截短的工具结果数。
+	ToolResultsReduced int               // 本次精简或外置的工具结果数。
+	ToolOriginals      map[string]string `json:"-"` // 首次改写时按引用保留原文，只供调用方使用。
 }
 
 // Changed 判断是否需要替换运行时消息或记录压缩事件。

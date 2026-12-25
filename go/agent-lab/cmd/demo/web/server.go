@@ -101,11 +101,12 @@ func validID(id string) bool {
 
 // 仅投影界面需要的字段，不返回模型内部推理、响应头等元数据。
 type message struct {
-	Seq     int64             `json:"seq"`
-	Role    string            `json:"role"`
-	Content string            `json:"content"`
-	Calls   []schema.ToolCall `json:"calls,omitempty"`
-	ToolID  string            `json:"toolID,omitempty"`
+	Seq       int64             `json:"seq"`
+	Role      string            `json:"role"`
+	Content   string            `json:"content"`
+	Calls     []schema.ToolCall `json:"calls,omitempty"`
+	ToolID    string            `json:"toolID,omitempty"`
+	ResultRef string            `json:"resultRef,omitempty"`
 }
 
 func (s *server) session(w http.ResponseWriter, r *http.Request) {
@@ -132,7 +133,11 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, record := range records {
 			m := record.Message
-			rows = append(rows, message{record.Seq, string(m.Role), m.Content, m.ToolCalls, m.ToolCallID})
+			row := message{Seq: record.Seq, Role: string(m.Role), Content: m.Content, Calls: m.ToolCalls, ToolID: m.ToolCallID}
+			if m.Role == schema.Tool {
+				row.ResultRef = cm.ToolResultRef(m)
+			}
+			rows = append(rows, row)
 		}
 	}
 	summary, err := s.history.LoadSummary(ctx, id)

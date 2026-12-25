@@ -46,7 +46,7 @@ func New(ctx context.Context, blockedNames ...string) (tool.InvokableTool, error
 var privateData = regexp.MustCompile(`[0-9]{7,}|[0-9]{1,3}(\.[0-9]+)?分($|[^钟])|(语文|数学|英语)[：:]?[0-9]{1,3}($|[^0-9])|@`)
 
 func newTool(client *http.Client, blockedNames []string) (tool.InvokableTool, error) {
-	return utils.InferTool("web_search", "联网搜索时事、政策等公开信息。结果仅作参考，回答时给出来源链接。", func(ctx context.Context, req Request) ([]Result, error) {
+	return utils.InferTool("web_search", "搜索公开文章、论文、时事和政策，返回标题、原始链接和搜索摘要。", func(ctx context.Context, req Request) ([]Result, error) {
 		query := strings.TrimSpace(req.Query)
 		if query == "" {
 			return nil, fmt.Errorf("搜索关键词不能为空")
@@ -117,22 +117,15 @@ func searchIQS(ctx context.Context, client *http.Client, query string) ([]Result
 		if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
 			continue
 		}
+		// 保留来源字段原文，模型输入超预算时由 Compact 单独生成预览。
 		results = append(results, Result{
-			Title:   shorten(item.Title, 100),
+			Title:   item.Title,
 			URL:     u.String(),
-			Summary: shorten(item.Snippet, 240),
+			Summary: item.Snippet,
 		})
 		if len(results) == maxResults {
 			break
 		}
 	}
 	return results, nil
-}
-
-func shorten(s string, limit int) string {
-	r := []rune(s)
-	if len(r) > limit {
-		return string(r[:limit-1]) + "…"
-	}
-	return s
 }

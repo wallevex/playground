@@ -255,9 +255,10 @@ function parse(text) {
     return text;
   }
 }
-function showTool(call, result) {
+function showTool(call, result, ref) {
   $("modalTitle").textContent = toolLabel(call.name);
   $("detail").replaceChildren();
+  if (ref) $("detail").append(el("small", "", "原文引用 " + ref));
   for (const [title, raw] of [
     ["调用参数", call.arguments],
     ["返回结果", result],
@@ -291,14 +292,14 @@ function reportCard(report) {
     $("thread").append(card);
   }
 }
-function renderTool(call, result, turn) {
+function renderTool(call, result, turn, ref) {
   const name = toolLabel(call.name);
   const button = el("button", "tool", name);
   button.prepend(icon(call.name === "web_search" ? "globe" : "report"));
   button.append(el("span", "ok", "查看结果"), icon("arrow"));
   const item = el("button", "toolrow", "第 " + turn + " 轮 · " + name);
   item.append(icon("arrow"));
-  item.onclick = button.onclick = () => showTool(call, result);
+  item.onclick = button.onclick = () => showTool(call, result, ref);
   $("tools").prepend(item);
   $("thread").append(button);
   if (call.name === "get_learning_report") reportCard(parse(result)?.report);
@@ -356,7 +357,7 @@ function render({ session, messages, status, summary, model }) {
       for (const call of msg.calls || []) calls.set(call.id, call.function);
       if (msg.content) reply(assistant(), msg.content);
     } else if (msg.role === "tool" && calls.has(msg.toolID)) {
-      renderTool(calls.get(msg.toolID), msg.content, turn);
+      renderTool(calls.get(msg.toolID), msg.content, turn, msg.resultRef);
     }
   }
   const count = $("tools").childElementCount;

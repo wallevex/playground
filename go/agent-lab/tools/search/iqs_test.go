@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"unicode/utf8"
 )
 
 type transport func(*http.Request) (*http.Response, error)
@@ -18,6 +17,8 @@ func TestSearchTool(t *testing.T) {
 	t.Setenv("IQS_API_KEY", "")
 	calls := 0
 	offline := errors.New("offline")
+	title := strings.Repeat("标题", 60) + "（完整）"
+	snippet := strings.Repeat("摘要", 118) + "[公告原文](https://example.org/full)\n第二段。"
 	httpClient := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
 		calls++
 		if _, ok := r.Context().Deadline(); !ok {
@@ -39,8 +40,11 @@ func TestSearchTool(t *testing.T) {
 		case "offline":
 			return nil, offline
 		case "教育部 最新政策":
-			data := `{"pageItems":[{"link":"javascript:alert(1)"},{"title":"公告","link":"https://example.org/notice","snippet":"` + strings.Repeat("摘要", 200) + `"}]}`
-			return response(200, data), nil
+			data, _ := json.Marshal(map[string]any{"pageItems": []map[string]string{
+				{"link": "javascript:alert(1)"},
+				{"title": title, "link": "https://example.org/notice", "snippet": snippet},
+			}})
+			return response(200, string(data)), nil
 		case "empty":
 			return response(200, `{"pageItems":[]}`), nil
 		case "denied":
@@ -77,7 +81,7 @@ func TestSearchTool(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &results); err != nil {
 		t.Fatal(err)
 	}
-	if len(results) != 1 || results[0].URL != "https://example.org/notice" || results[0].Title != "公告" || utf8.RuneCountInString(results[0].Summary) != 240 {
+	if len(results) != 1 || results[0].URL != "https://example.org/notice" || results[0].Title != title || results[0].Summary != snippet {
 		t.Fatalf("unexpected results: %s", raw)
 	}
 	if _, err := tool.InvokableRun(t.Context(), `{"query":"offline"}`); !errors.Is(err, offline) {

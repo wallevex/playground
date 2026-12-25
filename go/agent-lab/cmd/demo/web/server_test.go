@@ -124,6 +124,9 @@ func TestSessionRoundTrip(t *testing.T) {
 	if len(a.Messages) != 8 || a.Messages[2].ToolID != "call" || a.Messages[4].Content != "再问" || a.Status.Usage.TotalTokens != 108 {
 		t.Fatalf("history: %+v", a)
 	}
+	if a.Messages[2].ResultRef != cm.ToolResultRef(f.rows[id][2].Message) || a.Messages[2].Content != "{}" {
+		t.Fatal("missing tool reference or original result")
+	}
 	if w := post(b.Session.ID, "过长", 0); !strings.Contains(w.Body.String(), `"type":"error"`) {
 		t.Fatal("missing error event")
 	}

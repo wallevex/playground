@@ -2,10 +2,8 @@ package contextmanager
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/cloudwego/eino/schema"
 )
@@ -35,13 +33,11 @@ func (m *ContextManager) Compact(ctx context.Context, req CompactRequest) (*Comp
 		fresh--
 	}
 	input.Messages = append([]*schema.Message(nil), msgs...)
-	result.ToolResultsReduced = shortenTools(input.Messages[:fresh], m.cfg.ToolResultMaxRunes)
-	if result.ToolResultsReduced > 0 {
-		usage, err = m.count(ctx, input)
-		if err != nil {
-			return nil, err
-		}
+	// 优先精简已消费的结果，尽可能保留刚返回的整组原文。
+	if err := m.reduceTools(ctx, input, result, input.Messages[:fresh], previewOld); err != nil {
+		return nil, err
 	}
+	usage = result.Usage
 	if m.triggered(usage) && m.summarizer != nil {
 		candidate, cut, err := m.compactHistory(ctx, input, active)
 		if err != nil {
@@ -56,15 +52,6 @@ func (m *ContextManager) Compact(ctx context.Context, req CompactRequest) (*Comp
 				input, usage = candidate, after
 				result.RemovedMessages = cut
 			}
-		}
-	}
-	if !m.fits(usage) && fresh < len(msgs) {
-		// 若仍超硬上限，最后才缩减尚未阅读的新工具结果。
-		freshCount := len(msgs) - fresh
-		result.ToolResultsReduced += shortenTools(input.Messages[len(input.Messages)-freshCount:], m.cfg.ToolResultMaxRunes)
-		usage, err = m.count(ctx, input)
-		if err != nil {
-			return nil, err
 		}
 	}
 	// 新工具结果可能挤掉摘要的空间。只移除历史摘要，保留活跃轮次。
@@ -83,10 +70,23 @@ func (m *ContextManager) Compact(ctx context.Context, req CompactRequest) (*Comp
 			break
 		}
 	}
-	if !m.fits(usage) {
+	result.Messages, result.Usage = input.Messages, usage
+	if !m.fits(result.Usage) {
+		// 历史压缩可能改变消息下标，最新工具组仍位于末尾。
+		start := len(input.Messages) - (len(msgs) - fresh)
+		if err := m.reduceTools(ctx, input, result, input.Messages[start:], previewFresh); err != nil {
+			return nil, err
+		}
+	}
+	if !m.fits(result.Usage) {
+		// 预览仍然放不下时，从最早的工具结果开始改为原文引用。
+		if err := m.reduceTools(ctx, input, result, input.Messages, referenceOnly); err != nil {
+			return nil, err
+		}
+	}
+	if !m.fits(result.Usage) {
 		return nil, ErrBudgetExceeded
 	}
-	result.Messages, result.Usage = input.Messages, usage
 	return result, nil
 }
 
@@ -118,23 +118,4 @@ func (m *ContextManager) compactHistory(ctx context.Context, input ModelContext,
 	}
 	input.Messages = replaceRange(input.Messages, start, start+cut, SummaryMessage(text))
 	return input, cut, nil
-}
-
-// shortenTools 仅复制被改写的消息，保留调用 ID。结构化结果交给工具自身筛选字段。
-func shortenTools(messages []*schema.Message, limit int) int {
-	const marker = "\n[工具结果已截短]"
-	n := 0
-	for i, msg := range messages {
-		if msg.Role != schema.Tool || utf8.RuneCountInString(msg.Content)-utf8.RuneCountInString(marker) <= limit {
-			continue
-		}
-		if strings.HasSuffix(msg.Content, marker) || json.Valid([]byte(msg.Content)) {
-			continue
-		}
-		reduced := *msg
-		reduced.Content = string([]rune(msg.Content)[:limit]) + marker
-		messages[i] = &reduced
-		n++
-	}
-	return n
 }

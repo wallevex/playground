@@ -81,38 +81,56 @@ func (s *Service) Ask(ctx context.Context, sessionID, question string, onTool fu
 	}
 	turnID := rand.Text()
 	records := []cm.Record{{ID: turnID + "-0", TurnID: turnID, Message: user}}
-	events := s.runner.Run(ctx, prepared.Context.Messages, adk.WithChatModelOptions([]model.Option{model.WithMaxTokens(s.maxOutput)}))
-	for {
-		event, ok := events.Next()
-		if !ok {
+	input := prepared.Context.Messages
+	for attempt := 0; ; attempt++ {
+		events := s.runner.Run(ctx, input, adk.WithChatModelOptions([]model.Option{model.WithMaxTokens(s.maxOutput)}))
+		for {
+			event, ok := events.Next()
+			if !ok {
+				break
+			}
+			if event.Err != nil {
+				return "", &TurnError{"执行 Agent", event.Err}
+			}
+			if event.Output == nil || event.Output.MessageOutput == nil {
+				continue
+			}
+			msg := event.Output.MessageOutput.Message
+			if msg == nil {
+				continue
+			}
+			if onTool != nil {
+				for _, call := range msg.ToolCalls {
+					onTool(call)
+				}
+			}
+			records = append(records, cm.Record{ID: fmt.Sprintf("%s-%d", turnID, len(records)), TurnID: turnID, Message: msg})
+		}
+		if err := cm.ValidateTurn(records); err != nil {
+			return "", &TurnError{"校验本轮消息", err}
+		}
+		last := records[len(records)-1].Message
+		if err := response.ValidateText(last, "回复", s.maxOutput); err != nil {
+			return "", &TurnError{"生成回复", err}
+		}
+		issue := checkReply(prepared.Context.Messages, records)
+		if issue == nil {
 			break
 		}
-		if event.Err != nil {
-			return "", &TurnError{"执行 Agent", event.Err}
+		logRejectedReply(last, issue, attempt)
+		if attempt != 0 {
+			return "", &TurnError{"校验回复", issue}
 		}
-		if event.Output == nil || event.Output.MessageOutput == nil {
-			continue
+		// 丢弃未通过校验的草稿，保留本轮已执行的调用与结果。纠正提示不写入历史。
+		records = records[:len(records)-1]
+		input = append([]*schema.Message(nil), prepared.Context.Messages...)
+		input[0] = schema.SystemMessage(input[0].Content + "\n" + retryHint(issue))
+		for _, r := range records[1:] {
+			input = append(input, r.Message)
 		}
-		msg := event.Output.MessageOutput.Message
-		if msg == nil {
-			continue
-		}
-		if onTool != nil {
-			for _, call := range msg.ToolCalls {
-				onTool(call)
-			}
-		}
-		records = append(records, cm.Record{ID: fmt.Sprintf("%s-%d", turnID, len(records)), TurnID: turnID, Message: msg})
-	}
-	if err := cm.ValidateTurn(records); err != nil {
-		return "", &TurnError{"校验本轮消息", err}
-	}
-	last := records[len(records)-1].Message
-	if err := response.ValidateText(last, "回复", s.maxOutput); err != nil {
-		return "", &TurnError{"生成回复", err}
 	}
 	if err := s.store.AppendTurn(ctx, sessionID, turnID, records); err != nil {
 		return "", &TurnError{"保存本轮对话", err}
 	}
-	return last.Content, nil
+	return records[len(records)-1].Message.Content, nil
 }
